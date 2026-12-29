@@ -146,11 +146,14 @@ class ClaudeSolver:
                 command = tool_input.get("command", "")
 
                 # Intercept submit_flag commands — handle submission directly
-                flag_match = re.match(r"submit_flag\s+['\"]?(.+?)['\"]?\s*$", command.strip())
+                flag_match = re.search(r"submit_flag\s+['\"]?(.+?)['\"]?\s*$", command.strip())
                 if flag_match:
                     flag_val = flag_match.group(1).strip()
                     if self.no_submit:
                         result_msg = f'DRY RUN — would submit "{flag_val}"'
+                        self._flag = flag_val
+                        self._confirmed = True
+                        self.tracer.event("flag_confirmed", flag=flag_val, step=self._step_count)
                     else:
                         if self.submit_fn:
                             display, confirmed = await self.submit_fn(flag_val)
@@ -208,6 +211,25 @@ class ClaudeSolver:
             if tool_name in ("WebFetch", "WebSearch"):
                 return {"systemMessage": warn_msg} if warn_msg else {}
 
+            # Structured final output: the model reports the flag here. Capture it
+            # so a flag_found is registered even when CTFd submit is not used.
+            if tool_name == "StructuredOutput":
+                try:
+                    if tool_input.get("type") == "flag_found" and tool_input.get("flag"):
+                        flag_val = str(tool_input["flag"]).strip()
+                        confirmed = False
+                        if self.no_submit:
+                            confirmed = True
+                        elif self.submit_fn:
+                            _display, confirmed = await self.submit_fn(flag_val)
+                        if confirmed:
+                            self._flag = flag_val
+                            self._confirmed = True
+                            self.tracer.event("flag_confirmed", flag=flag_val, step=self._step_count)
+                except Exception as e:
+                    logger.warning(f"[{self.agent_name}] StructuredOutput capture error: {e}")
+                return {"systemMessage": warn_msg} if warn_msg else {}
+
             # Everything else is denied — Glob/Grep/Read/Write/Edit/Agent/etc.
             # would run on the host filesystem, breaking sandbox isolation.
             # The model should use find/grep/cat/tee via bash instead.
@@ -260,7 +282,7 @@ class ClaudeSolver:
             effort=effort,
             # Clear CLAUDECODE to prevent nested-session rejection when run from coordinator
             env={"CLAUDECODE": ""},
-            allowed_tools=["Bash", "WebFetch", "WebSearch"],
+            allowed_tools=["Bash", "WebFetch", "WebSearch", "StructuredOutput"],
             permission_mode="bypassPermissions",
             output_format={"type": "json_schema", "schema": solver_output_json_schema()},
             hooks={
