@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import atexit
+import itertools
 import json
+import os
 import time
 from pathlib import Path
+
+_seq = itertools.count()
 
 
 def _sanitize(s: str) -> str:
@@ -18,7 +22,10 @@ class SolverTracer:
     def __init__(self, challenge_name: str, model_id: str, log_dir: str = "logs") -> None:
         Path(log_dir).mkdir(parents=True, exist_ok=True)
         ts = time.strftime("%Y%m%d-%H%M%S")
-        self.path = str(Path(log_dir) / f"trace-{_sanitize(challenge_name)}-{_sanitize(model_id)}-{ts}.jsonl")
+        # Unique per solver so two agents (e.g. the same model at medium and max)
+        # starting in the same second never share, and corrupt, one trace file.
+        uniq = f"{os.getpid():x}-{next(_seq):x}"
+        self.path = str(Path(log_dir) / f"trace-{_sanitize(challenge_name)}-{_sanitize(model_id)}-{ts}-{uniq}.jsonl")
         self._fh = open(self.path, "a")
         atexit.register(self._close)
 

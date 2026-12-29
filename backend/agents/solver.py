@@ -80,8 +80,9 @@ class TracingToolset(WrapperToolset[SolverDeps]):
         if loop_status == "warn":
             result = f"{result}\n\n{LOOP_WARNING_MESSAGE}" if isinstance(result, str) else result
 
-        # Check for confirmed flag
-        if name == "submit_flag" and any(m in result_str for m in CORRECT_MARKERS):
+        # Check for confirmed flag. Use startswith, not substring: "CORRECT"
+        # is a substring of "INCORRECT", which would mark rejects as confirmed.
+        if name == "submit_flag" and result_str.lstrip().startswith(CORRECT_MARKERS):
             self.tracer.event("flag_confirmed", tool=name, step=step)
 
         if step % 5 == 0 and ctx.deps.message_bus and isinstance(result, str):

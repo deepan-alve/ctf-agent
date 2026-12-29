@@ -335,8 +335,10 @@ class ClaudeSolver:
 
                 elif isinstance(message, ResultMessage):
                     self._session_id = message.session_id
+                    # total_cost_usd is a running session total, so take the
+                    # latest value rather than summing (which overcounts turns).
                     turn_cost = getattr(message, "total_cost_usd", 0.0)
-                    self._cost_usd += turn_cost
+                    self._cost_usd = turn_cost
                     msg_usage = getattr(message, "usage", None) or {}
                     if not isinstance(msg_usage, dict):
                         msg_usage = vars(msg_usage) if hasattr(msg_usage, "__dict__") else {}
