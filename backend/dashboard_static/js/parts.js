@@ -29,6 +29,15 @@ const ICONS = {
   agents: ["M6 6a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2z", "M12 2v2", "M9 12v9", "M15 12v9", "M5 16l4 -2", "M15 14l4 2", "M9 18h6", "M10 8v.01", "M14 8v.01"],
   flags: ["M5 5a5 5 0 0 1 7 0a5 5 0 0 0 7 0v9a5 5 0 0 1 -7 0a5 5 0 0 0 -7 0z", "M5 21v-7"],
   writeups: ["M14 3v4a1 1 0 0 0 1 1h4", "M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z", "M9 9h1", "M9 13h6", "M9 17h6"],
+  sites: ["M3 7a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v2a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3z", "M3 15a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v2a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3z", "M7 8v.01", "M7 16v.01"],
+  system: ["M3 12h4l3 8l4 -16l3 8h4"],
+  docker: ["M22 12.54c-1.804 -.345 -2.701 -1.08 -3.523 -2.94c-.487 .696 -1.102 1.568 -.92 2.4c.028 .238 -.32 1 -.557 1h-14c0 5.208 3.164 7 6.196 7c4.124 .022 7.828 -1.376 9.854 -5c1.146 -.101 2.296 -1.505 2.95 -2.46z", "M5 10h3v3h-3z", "M8 10h3v3h-3z", "M11 10h3v3h-3z", "M8 7h3v3h-3z", "M11 7h3v3h-3z", "M11 4h3v3h-3z", "M4.571 18c1.5 0 2.047 -.074 2.958 -.78", "M10 16l0 .01"],
+  more: ["M5 12v.01", "M12 12v.01", "M19 12v.01"],
+  plus: ["M12 5v14", "M5 12h14"],
+  again: ["M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4", "M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"],
+  download: ["M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2", "M7 11l5 5l5 -5", "M12 4v12"],
+  edit: ["M7 7h-1a2 2 0 0 0 -2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2 -2v-1", "M20.385 6.585a2.1 2.1 0 0 0 -2.97 -2.97l-8.415 8.385v3h3z", "M16 5l3 3"],
+  out: ["M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6", "M11 13l9 -9", "M15 4h5v5"],
   web: ["M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0", "M3.6 9h16.8", "M3.6 15h16.8", "M11.5 3a17 17 0 0 0 0 18", "M12.5 3a17 17 0 0 1 0 18"],
   crypto: ["M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2z", "M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0", "M8 11v-4a4 4 0 1 1 8 0v4"],
   pwn: ["M9 9v-1a3 3 0 0 1 6 0v1", "M8 9h8a6 6 0 0 1 1 3v3a5 5 0 0 1 -10 0v-3a6 6 0 0 1 1 -3", "M3 13h4", "M17 13h4", "M12 20v-6", "M4 19l3.35 -2", "M20 19l-3.35 -2", "M4 7l3.75 2.4", "M20 7l-3.75 2.4"],
@@ -139,5 +148,12 @@ export const Tabs = ({ label, value, options, onPick }) => el.div({ class: "tabs
 
 export const Facts = ({ rows }) => el.dl({ class: "facts" },
   rows.filter(Boolean).map(([k, v, title]) => h(Fragment, { key: k }, el.dt(null, k), el.dd({ title }, v))));
+
+/** A filled bar for a share of a limit. The number always stands beside it. */
+export const Gauge = ({ value, label, tone }) => el.div({ class: "gauge", "data-tone": tone, role: "meter", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(Math.min(1, value) * 100) },
+  el.i({ style: { width: `${Math.min(1, Math.max(0, value)) * 100}%` } }));
+
+/** A command to paste into a terminal. */
+export const Command = ({ text }) => el.div({ class: "command" }, el.code({ class: "flagtext" }, text), h(Copy, { text, what: "command" }));
 
 export const Empty = ({ title, children }) => el.div({ class: "empty" }, el.h2(null, title), children);

@@ -7,8 +7,10 @@ and commands are invented, and the pages label them as demo data.
 
 from __future__ import annotations
 
+import asyncio
 import atexit
 import json
+import math
 import os
 import random
 import shutil
@@ -17,9 +19,12 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from backend.fleet import Fleet
+from backend.dock import host
+from backend.fleet import ACTIVE, Fleet
 from backend.prompts import ChallengeMeta
+from backend.sites import Sites
 from backend.tracing import SolverTracer, log_coordinator, write_board
 
 OPUS_MED = "claude-sdk/claude-opus-4-6/medium"
@@ -118,6 +123,27 @@ FINDINGS = {
 }
 
 
+# What the models say between two commands.
+SAYS = {
+    "crypto": ["The nonces look biased. Let me check how many bits I really know before I build a lattice.",
+               "Factoring the modulus goes nowhere, so the weakness has to be in how the keys are made.",
+               "Three signatures do not fit. I will drop them and run the reduction again."],
+    "forensics": ["That process name is one character off. I will dump its memory next.",
+                  "This is a zip that was sent in pieces. I need to put the chunks back in order first.",
+                  "The picture is a decoy, so I am going back to the network capture."],
+    "misc": ["The filter only looks at names, so I can reach the same object another way.",
+             "Four frames a second is enough to read the arms. Next I need the alphabet."],
+    "pwn": ["The slot is freed but the pointer stays. If I can get that slot back, I control the name.",
+            "I have a libc leak. Now I need somewhere to write that runs on exit.",
+            "It works here but not on the server. The timing is different, so I will send it in one go."],
+    "rev": ["This loop is a dispatcher, so the binary is a small virtual machine. I will write down the opcodes.",
+            "One opcode compares a checksum. I can solve it backwards one byte at a time.",
+            "It reads the clock. I will set the time to noon and run it again."],
+    "web": ["The name comes back rendered, so this is template injection. Now to get past the filter.",
+            "Dots are blocked. I will use attr() and build the names from pieces."],
+}
+
+
 NOTES_TOLD: dict[str, int] = {}
 
 
@@ -132,6 +158,7 @@ class Bot:
     rng: random.Random
     clock: float
     takes_over: str = ""
+    box: str = ""
     step: int = 0
     tokens: list[int] = field(default_factory=lambda: [0, 0])
     cost: float = 0.0
@@ -146,6 +173,8 @@ class Bot:
         _, self.category, value, _ = next(b for b in BOARD if b[0] == self.challenge)
         self.tracer = SolverTracer(self.challenge, self.spec, log_dir=self.logs, opened=self.clock)
         self.say("swarm", id=self.swarm, takes_over=self.takes_over)
+        self.box = self.box or random.Random(self.tracer.path).randbytes(6).hex()
+        self.say("sandbox", container=self.box)
         self.clock += self.rng.uniform(3, 9)
         meta = ChallengeMeta(name=self.challenge, category=self.category, value=value)
         self.say("start", challenge=meta.name, model=self.spec.split("/")[1], category=meta.category, value=meta.value)
@@ -158,6 +187,8 @@ class Bot:
             self.tracer.event("tool_result", ts=min(self.clock, self.waiting_on + self.rng.uniform(0.4, 3)),
                               tool="Bash", result=self.last[1], step=self.step)
         self.waiting_on = 0.0 if finish_call else self.clock
+        if self.step and self.rng.random() < 0.3:
+            self.say("model_response", text=self.rng.choice(SAYS[self.category]), step=self.step)
         self.step += 1
         choices = [c for c in COMMANDS[self.category] if c != self.last]
         self.last = choices[min(self.step - 1, len(choices) - 1)] if self.step < 4 else self.rng.choice(choices)
@@ -172,8 +203,12 @@ class Bot:
         used = [self.rng.randint(4_000, 26_000), self.rng.randint(150, 1_400)]
         self.cost += used[0] * 1.2e-6 + used[1] * 2e-5
         self.tokens = [a + b for a, b in zip(self.tokens, used, strict=True)]
-        shown = self.tokens if self.spec.startswith("codex/") else used
-        self.say("usage", input_tokens=shown[0], output_tokens=shown[1], cache_read_tokens=0, cost_usd=round(self.cost, 4))
+        # Codex reports running totals that include cached input. Claude reports each turn without it.
+        codex = self.spec.startswith("codex/")
+        shown = self.tokens if codex else used
+        cached = int(shown[0] * 0.86)
+        self.say("usage", input_tokens=shown[0] if codex or self.spec == DEEPSEEK else shown[0] - cached,
+                 output_tokens=shown[1], cache_read_tokens=cached, cost_usd=round(self.cost, 4))
 
     def submit(self, flag: str, display: str) -> None:
         self.step += 1
@@ -208,6 +243,101 @@ def _flag(name: str, rng: random.Random) -> str:
     return f"demo{{{words}_{rng.randrange(16**6):06x}}}"
 
 
+# id, name, address, who you are there
+HOME = "harbour-ctf"
+SITES = [(HOME, "Harbour CTF", "https://play.harbour.example", "night-shift"),
+         ("winter-warmup", "Winter Warmup", "https://warmup.example", "night-shift"),
+         ("lighthouse-finals", "Lighthouse Finals", "https://finals.lighthouse.example", "night-shift")]
+WARMUP = [("Frost Bytes", "crypto", 50), ("Snowed In", "forensics", 100), ("Thin Ice", "pwn", 150),
+          ("Cold Boot", "forensics", 200), ("Black Ice", "web", 250), ("Whiteout", "misc", 300)]
+
+
+class DemoClient:
+    """Answers like a CTFd site, without a network."""
+
+    def __init__(self, site: dict[str, Any], demo: Demo) -> None:
+        self.url, self.demo = site["url"], demo
+        home = self.url == SITES[0][2]
+        self.list = [(n, c, v) for n, c, v, _ in BOARD] if home else WARMUP
+        self.done = demo.solved if home else set()
+
+    async def fetch_challenge_stubs(self) -> list[dict[str, Any]]:
+        await asyncio.sleep(0.4)
+        if self.url == SITES[2][2]:
+            raise RuntimeError("The CTF has not started yet.")
+        return [{"id": i, "name": n, "category": c, "value": v, "solves": 400 // (v // 50 + 1)} for i, (n, c, v) in enumerate(self.list)]
+
+    async def whoami(self) -> dict[str, Any]:
+        return {"name": SITES[0][3], "score": sum(v for n, _, v in self.list if n in self.done)}
+
+    async def fetch_solved_names(self) -> set[str]:
+        return set(self.done)
+
+    async def fetch_challenge(self, challenge_id: int) -> dict[str, Any]:
+        await asyncio.sleep(0.5)
+        name, category, value = self.list[challenge_id]
+        return {"name": name, "category": category, "value": value, "files": []}
+
+    async def pull_challenge(self, challenge: dict[str, Any], output_dir: str) -> str:
+        folder = Path(output_dir) / challenge["name"].lower().replace(" ", "-")
+        folder.mkdir(parents=True, exist_ok=True)
+        if not (folder / "metadata.yml").exists():
+            (folder / "metadata.yml").write_text(json.dumps({k: challenge[k] for k in ("name", "category", "value")}))
+        return str(folder)
+
+    async def close(self) -> None:
+        pass
+
+
+class DemoDock:
+    """One container for each simulated agent, on a machine big enough for them."""
+
+    def __init__(self, fleet: Fleet) -> None:
+        self.fleet, self.built = fleet, time.time() - 3 * 86400
+
+    async def read(self, stats: bool = True) -> dict[str, Any]:
+        now, gb = time.time(), 1024**3
+        rows = []
+        for a in reversed(self.fleet.agents(now)):
+            if a["status"] in ACTIVE and a["container"]:
+                seed = int(a["container"][:4], 16) / 1000
+                busy = abs(math.sin(now / 9 + seed)) if a["status"] == "working" else 0.01
+                rows.append({"id": a["container"], "state": "running", "started": a["started"], "oom": False, "exit": 0,
+                             "cpus": 2.0, "mem_limit": 4 * gb, "cpu": round(0.05 + 1.8 * busy, 2) if stats else None,
+                             "mem": int((0.3 + 0.35 * abs(math.sin(seed)) + 0.2 * busy) * 3 * gb) if stats else None})
+        load = sum(r["cpu"] or 0 for r in rows)
+        return {"up": True, "error": None, "version": "29.1.3", "image": {"size": int(9.4 * gb), "built": self.built},
+                "image_name": "ctf-sandbox", "containers": rows, "room": 14, "each_mem": "4g", "each_cpus": 2.0,
+                "host": {**host(), "cores": 32, "load": round(load + 1.2, 2), "mem_total": 96 * gb,
+                         "mem_used": 11 * gb + sum(r["mem"] or 0 for r in rows)}}
+
+
+class DemoLimits:
+    """Plans that fill up slowly while the demo runs."""
+
+    ask = {"claude": None, "openai": None}
+
+    def __init__(self) -> None:
+        self.t0 = time.time()
+
+    async def refresh(self, maker: str) -> None:
+        await asyncio.sleep(0.6)
+
+    def read(self, heard: dict[str, Any], *, ask: bool = True) -> list[dict[str, Any]]:
+        now = time.time()
+        more = min(0.05, (now - self.t0) / 20000)
+
+        def window(key: str, name: str, used: float, left: float) -> dict[str, Any]:
+            return {"key": key, "name": name, "used": round(used, 3), "resets": self.t0 + left, "status": "allowed"}
+
+        return [
+            {"maker": "claude", "at": now - 20, "plan": "", "asking": False, "error": None,
+             "windows": [window("5h", "5 hours", 0.62 + more, 6400), window("week", "Week", 0.31 + more / 8, 260000)]},
+            {"maker": "openai", "at": now - 45, "plan": "plus", "asking": False, "error": None,
+             "windows": [window("5h", "5 hours", 0.84 + more, 3100), window("week", "Week", 0.44 + more / 8, 410000)]},
+        ]
+
+
 class Demo:
     def __init__(self, root: Path, seed: int = 7) -> None:
         self.root, self.rng = root, random.Random(seed)
@@ -218,13 +348,13 @@ class Demo:
         self.t0 = time.time()
         (root / "writeups").mkdir(parents=True)
         for name, category, value, about in BOARD:
-            folder = root / "challenges" / name.lower().replace(" ", "-")
+            folder = root / "challenges" / HOME / name.lower().replace(" ", "-")
             folder.mkdir(parents=True)
             (folder / "metadata.yml").write_text(json.dumps(
                 {"name": name, "category": category, "value": value, "description": about}))
 
     def board(self) -> None:
-        write_board([{"name": n, "category": c, "value": v} for n, c, v, _ in BOARD], self.solved, self.logs)
+        write_board([{"name": n, "category": c, "value": v} for n, c, v, _ in BOARD], self.solved, self.logs, SITES[0][2])
 
     def swarm(self, name: str, minutes_ago: float, specs: list[str]) -> list[Bot]:
         begin = self.t0 - minutes_ago * 60
@@ -302,7 +432,7 @@ class Demo:
                     bot.say("finish", status="refusal", flag=None, confirmed=False, cost_usd=round(bot.cost, 4))
                     bot.say("handoff", to=DEEPSEEK, reason="refusal")
                     bot.end()
-                    heir = Bot(name, DEEPSEEK, bot.swarm, self.logs, self.rng, bot.clock + 1, takes_over=bot.spec)
+                    heir = Bot(name, DEEPSEEK, bot.swarm, self.logs, self.rng, bot.clock + 1, takes_over=bot.spec, box=bot.box)
                     while heir.clock < self.t0 - 12:
                         heir.work()
                     bot = heir
@@ -354,10 +484,17 @@ class Demo:
                     queue.pop(0)
 
 
-def start_demo() -> Fleet:
+def start_demo() -> tuple[Fleet, Sites, Any, Any]:
+    """The four things `create_app` needs, all made up."""
     root = Path(tempfile.mkdtemp(prefix="ctf-dash-demo-"))
     atexit.register(shutil.rmtree, root, ignore_errors=True)
     demo = Demo(root)
     demo.history()
     threading.Thread(target=demo.run, daemon=True, name="demo").start()
-    return Fleet(root / "logs", root / "challenges", root / "writeups")
+    sites = Sites(root / "sites.json", root / "challenges", lambda site: DemoClient(site, demo))
+    saved = [{"id": i, "name": n, "url": u, "token": "demo", "added": demo.t0} for i, n, u, _ in SITES]
+    for site in saved:
+        site["check"] = asyncio.run(sites._ask(site))
+    sites._save(saved)
+    fleet = Fleet(root / "logs", root / "challenges", root / "writeups", sites.solved)
+    return fleet, sites, DemoLimits(), DemoDock(fleet)

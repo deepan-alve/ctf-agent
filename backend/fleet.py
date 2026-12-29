@@ -7,6 +7,7 @@ separate process:
   logs/coordinator.jsonl  spawns, kills, broadcasts, coordinator submissions
   logs/board.json         the competition's challenge list
   challenges/*/metadata.yml, writeups/*.md
+  challenges/<site>/*/metadata.yml, for a site added in the dashboard
 
 Traces are tailed, not re-read: a poll parses only the bytes added since the last.
 """
@@ -17,6 +18,7 @@ import json
 import re
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -34,6 +36,9 @@ ACTIVITY_BINS = 60
 LANE_BINS = 120
 PACE_BINS = 72
 FEED_LIMIT = 80
+LIVE_STEPS = 6     # what one tile of the live view can show
+LIVE_ENDED = 12    # runs shown there when nobody is working
+LIVE_TEXT = 900
 
 ACTIVE = ("starting", "working", "waiting")
 
@@ -170,16 +175,19 @@ def _cost(events: list[dict[str, Any]], legacy_claude: bool) -> float:
     return max(costs, default=0.0)
 
 
-def _tokens(events: list[dict[str, Any]], spec: str) -> tuple[int, int]:
-    """(in, out), counting cached input. Each backend reports usage its own way."""
+def _tokens(events: list[dict[str, Any]], spec: str) -> tuple[int, int, int]:
+    """(in, out, how much of `in` was cached). Each backend reports usage its own way."""
     usage = [e for e in events if e.get("type") == "usage"]
     if spec.startswith("codex/"):
         usage = usage[-1:]  # running totals
     # Anthropic leaves cache reads out of input_tokens. The others include them.
-    extra = "cache_read_tokens" if spec.startswith("claude-sdk/") else ""
+    # (A schema 1 trace names the bare model: "claude-opus-4-6".)
+    cached = sum(int(e.get("cache_read_tokens") or 0) for e in usage)
+    fresh = sum(int(e.get("input_tokens") or 0) for e in usage)
     return (
-        sum(int(e.get("input_tokens") or 0) + int(e.get(extra) or 0) for e in usage),
+        fresh + cached if spec.startswith("claude") else fresh,
         sum(int(e.get("output_tokens") or 0) for e in usage),
+        cached,
     )
 
 
@@ -269,7 +277,8 @@ def read_agent(agent_id: str, events: list[dict[str, Any]], now: float) -> dict[
             subs = [{**e, "verdict": "unverified", "display": ""} for e in events
                     if e.get("type") == "flag_confirmed" and e.get("flag")]
 
-    tokens_in, tokens_out = _tokens(events, spec)
+    tokens_in, tokens_out, tokens_cached = _tokens(events, spec)
+    box = next((e for e in reversed(events) if e.get("type") == "sandbox"), {})
     wait = next((e for e in reversed(events) if e.get("type") == "wait"), None)
     handoff = next((e for e in events if e.get("type") == "handoff"), None)
     error = next((e for e in reversed(events) if e.get("type") in ("error", "turn_failed")), None)
@@ -298,6 +307,8 @@ def read_agent(agent_id: str, events: list[dict[str, Any]], now: float) -> dict[
         "cost": round(_cost(events, legacy and brand_of(spec) == "claude"), 4),
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
+        "tokens_cached": tokens_cached,
+        "container": str(box.get("container") or "") or None,
         "has_tokens": any(e.get("type") == "usage" for e in events),
         "doing": doing,
         "wait_until": wait.get("until") if wait and status == "waiting" else None,
@@ -307,6 +318,7 @@ def read_agent(agent_id: str, events: list[dict[str, Any]], now: float) -> dict[
         "activity": _bins([float(e.get("ts") or 0) for e in calls], now - ACTIVITY_WINDOW_S, now, ACTIVITY_BINS)
         if active else None,
         "_submissions": subs,
+        "_limit": next((e for e in reversed(events) if e.get("type") == "limit"), None),
         "_note": max(((float(e.get("ts") or 0), str(e.get("text", ""))[:300]) for e in events
                       if e.get("type") == "finding" and e.get("text")), default=None),
     }
@@ -349,9 +361,12 @@ def merge_flags(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class Fleet:
-    def __init__(self, logs: Path, challenges: Path, writeups: Path) -> None:
-        self.logs, self.challenges, self.writeups = logs, challenges, writeups
+    def __init__(self, logs: Path, challenges: Path, writeups: Path,
+                 solved_on: Callable[[], dict[str, set[str]]] = dict) -> None:
+        """`solved_on` gives, per site folder, the challenges that site says are solved."""
+        self.logs, self.challenges, self.writeups, self.solved_on = logs, challenges, writeups, solved_on
         self._tails: dict[str, Tail] = {}
+        self._ended: dict[str, tuple[int, dict[str, Any]]] = {}
 
     # -- sources
 
@@ -367,7 +382,12 @@ class Fleet:
         """Every known challenge: the competition's list plus local folders."""
         out: dict[str, dict[str, Any]] = {}
         if self.challenges.exists():
-            for meta in sorted(self.challenges.glob("*/metadata.yml")):
+            solved_on = self.solved_on()
+            for meta in sorted([*self.challenges.glob("*/metadata.yml"), *self.challenges.glob("*/*/metadata.yml")]):
+                above = meta.parent.parent
+                site = above.name if above != self.challenges else ""
+                if site and (above / "metadata.yml").exists():
+                    continue  # a file inside a challenge, not a challenge
                 try:
                     data = yaml.safe_load(meta.read_text()) or {}
                 except (OSError, yaml.YAMLError):
@@ -375,17 +395,21 @@ class Fleet:
                 if name := data.get("name"):
                     out[str(name)] = {
                         "category": str(data.get("category") or ""), "value": int(data.get("value") or 0),
-                        "about": " ".join(str(data.get("description") or "").split()), "solved": False,
+                        "about": " ".join(str(data.get("description") or "").split()),
+                        "solved": str(name) in solved_on.get(site, ()), "site": site, "folder": str(meta.parent),
                     }
-        try:
-            board = json.loads((self.logs / BOARD_FILE).read_text())
-        except (OSError, ValueError):
-            return out
-        for c in board.get("challenges", []):
+        for c in self._last_board().get("challenges", []):
             row = out.setdefault(str(c["name"]), {"about": ""})
             row.update(category=c.get("category") or row.get("category", ""),
                        value=c.get("value") or row.get("value", 0), solved=bool(c.get("solved")))
         return out
+
+    def _last_board(self) -> dict[str, Any]:
+        """What the last coordinator run saw on its site."""
+        try:
+            return json.loads((self.logs / BOARD_FILE).read_text())
+        except (OSError, ValueError):
+            return {}
 
     def _coordinator(self) -> list[dict[str, Any]]:
         tail = Tail(self.logs / COORDINATOR_LOG)
@@ -395,7 +419,15 @@ class Fleet:
     # -- views
 
     def agents(self, now: float) -> list[dict[str, Any]]:
-        rows = [a for stem, t in self._refresh().items() if (a := read_agent(stem, t.events, now))]
+        rows = []
+        for stem, tail in self._refresh().items():
+            size, row = self._ended.get(stem, (-1, None))
+            if size != tail.offset:
+                row = read_agent(stem, tail.events, now)
+                if row and row["status"] not in ACTIVE:  # it will not change by itself any more
+                    self._ended[stem] = (tail.offset, row)
+            if row:
+                rows.append({**row})
         rows.sort(key=lambda a: a["started"], reverse=True)
         return rows
 
@@ -428,7 +460,7 @@ class Fleet:
         verdicts = Counter(f["verdict"] for f in shown)
         feed = self._feed(agents, flags, coordinator)
         for a in agents:
-            del a["_submissions"], a["_note"]
+            del a["_submissions"], a["_note"], a["_limit"]
         return {
             "now": now,
             "totals": {
@@ -449,6 +481,7 @@ class Fleet:
                 "cost": round(sum(a["cost"] for a in agents), 4),
                 "tokens_in": sum(a["tokens_in"] for a in agents),
                 "tokens_out": sum(a["tokens_out"] for a in agents),
+                "tokens_cached": sum(a["tokens_cached"] for a in agents),
                 "tokens_known": sum(1 for a in agents if a["has_tokens"]),
             },
             "challenges": challenges,
@@ -457,6 +490,7 @@ class Fleet:
             "models": self._models(agents, flags),
             "feed": feed,
             "pace": self._pace(agents),
+            "site": self._last_board().get("site") or None,
             "writeups": len(list(self.writeups.glob("*.md"))) if self.writeups.exists() else 0,
         }
 
@@ -483,6 +517,8 @@ class Fleet:
                 "category": info.get("category") or next((a["category"] for a in mine if a["category"]), ""),
                 "value": info.get("value") or next((a["value"] for a in mine if a["value"]), 0),
                 "about": info.get("about", ""),
+                "site": info.get("site", ""),
+                "folder": info.get("folder", ""),
                 "state": state,
                 "agents": len(mine),
                 "active": len(active),
@@ -505,7 +541,7 @@ class Fleet:
             r = rows.setdefault(a["spec"], {
                 "spec": a["spec"], "label": a["label"], "effort": a["effort"], "brand": a["brand"],
                 "provider": a["provider"], "runs": 0, "active": 0, "challenges": set(), "won": set(),
-                "steps": 0, "cost": 0.0, "tokens": 0, "took": [],
+                "steps": 0, "cost": 0.0, "tokens": 0, "tokens_out": 0, "tokens_cached": 0, "took": [],
             })
             r["runs"] += 1
             r["active"] += a["status"] in ACTIVE
@@ -513,6 +549,8 @@ class Fleet:
             r["steps"] += a["steps"]
             r["cost"] += a["cost"]
             r["tokens"] += a["tokens_in"] + a["tokens_out"]
+            r["tokens_out"] += a["tokens_out"]
+            r["tokens_cached"] += a["tokens_cached"]
             for f in flags:
                 if f["agent"] == a["id"] and f["verdict"] in FOUND_VERDICTS:
                     r["won"].add(a["challenge"])
@@ -590,6 +628,31 @@ class Fleet:
             out.append({"swarm": swarm, "start": start, "end": end, "lanes": lanes})
         out.sort(key=lambda r: r["start"], reverse=True)
         return {"challenge": challenge, "rounds": out}
+
+    def live(self, now: float | None = None) -> dict[str, Any]:
+        """The end of each running trace, enough to fill one tile per agent."""
+        now = time.time() if now is None else now
+        agents = self.agents(now)
+        shown = [a for a in agents if a["status"] in ACTIVE] or agents[:LIVE_ENDED]
+        out = []
+        for a in shown:
+            events = self._tails[a["id"]].events
+            calls = [i for i, e in enumerate(events) if e.get("type") == "tool_call"]
+            first = calls[-LIVE_STEPS] if len(calls) >= LIVE_STEPS else 0
+            out.append({"id": a["id"], "events": [
+                {**e, **{k: e[k][:LIVE_TEXT] for k in ("result", "text", "args", "insights") if isinstance(e.get(k), str)}}
+                for e in events[first:] if e.get("type") not in ("open", "swarm", "usage", "sandbox", "limit")
+            ]})
+        return {"agents": out}
+
+    def limits(self) -> dict[str, dict[str, Any]]:
+        """The newest plan limits any agent reported, per maker."""
+        out: dict[str, dict[str, Any]] = {}
+        for a in self.agents(time.time()):
+            e = a["_limit"]
+            if e and e["ts"] > out.get(e["maker"], {}).get("at", 0):
+                out[e["maker"]] = {"at": e["ts"], "plan": e.get("plan", ""), "windows": e["windows"]}
+        return out
 
     def trace(self, agent_id: str, after: int = 0) -> dict[str, Any] | None:
         tail = self._refresh().get(agent_id)

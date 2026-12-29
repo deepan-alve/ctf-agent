@@ -1,6 +1,6 @@
 import { el, h, Fragment } from "../dom.js";
 import { ACTIVE, STATE, VERDICT, byState, count, iso, money, plural, span, time, timeSec, when } from "../format.js";
-import { Copy, Empty, Facts, Kind, Mark, StateIcon, Status, Team, Verdict, Who, nameOf } from "../parts.js";
+import { Command, Copy, Empty, Facts, Kind, Mark, StateIcon, Status, Team, Verdict, Who, nameOf } from "../parts.js";
 import { url, useJson } from "../store.js";
 
 const COLUMNS = [["idle", "Not started"], ["working", "Working"], ["stopped", "Stuck"], ["found", "Flag found, not accepted"], ["accepted", "Solved"]];
@@ -65,7 +65,8 @@ function Detail({ c, s }) {
       h(Facts, { rows: [c.value > 0 && ["Points", count(c.value)], ["Agents", c.active ? `${c.active} of ${c.agents} working` : c.agents ? count(c.agents) : "none sent"], ["Steps", count(c.steps)], ["Cost", money(c.cost)]] })),
     el.div({ class: "beside" },
       el.div({ class: "stack" },
-        !c.agents && el.section({ class: "card" }, h(Empty, { title: "No agent has tried this yet" }, el.p(null, "The coordinator sends a team when a slot is free."))),
+        !c.agents && el.section({ class: "card" }, h(Empty, { title: "No agent has tried this yet" }, el.p(null, c.folder ? "The coordinator sends a team when a slot is free. To send one now:" : "The coordinator sends a team when a slot is free."),
+          c.folder && h(Command, { text: `${s.solve} ${c.site ? `--site ${c.site}` : "--platform local"} --challenge ${c.folder}` }))),
         last && el.section({ class: "card", key: last.swarm }, el.div({ class: "title" }, el.h2(null, last.lanes.length > 1 ? "The race" : "The run"), el.div({ class: "key", "aria-hidden": "true" }, el.span(null, el.i({ class: "tick" }), "steps"), el.span(null, el.i(), "flag, handover or error"), el.span(null, el.i({ class: "short" }), "note or pause"))),
           h(Race, { round: last, agents })),
         last && h(Latest, { round: last, agents }),
@@ -80,7 +81,7 @@ function Detail({ c, s }) {
 }
 
 export function Challenges({ s, name }) {
-  if (!name) return s.challenges.length ? h(Board, { s }) : h(Empty, { title: "No challenges yet" }, el.p(null, "Add one with ctf-ingest, or connect to a CTFd."));
+  if (!name) return s.challenges.length ? h(Board, { s }) : h(Empty, { title: "No challenges yet" }, el.p(null, "Add the CTF you are playing, or bring in a file with ctf-ingest."), el.a({ class: "btn", href: "/sites" }, "Add a CTF site"));
   const c = s.challenges.find((x) => x.name === name);
   return c ? h(Detail, { key: c.name, c, s }) : h(Empty, { title: "No such challenge" }, el.p(null, `Nothing here is called \u201c${name}\u201d.`), el.a({ class: "btn", href: "/challenges" }, "All challenges"));
 }

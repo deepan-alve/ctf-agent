@@ -5,7 +5,9 @@ working, on what, and what was found from these files alone, so everything it
 needs to say must be written here.
 
 Schema 2 (field `v` on the `open` event) added: open, swarm, submission, wait,
-handoff, finding, and a `cost_usd` that is a true running total.
+handoff, finding, and a `cost_usd` that is a true running total. Later additions,
+absent from older traces: sandbox (the container an agent works in) and limit (how
+much of a subscription is used).
 """
 
 from __future__ import annotations
@@ -153,6 +155,15 @@ class SolverTracer:
         self._write({"type": "usage", "input_tokens": input_tokens, "output_tokens": output_tokens,
                       "cache_read_tokens": cache_read, "cost_usd": round(cost_usd, 6)})
 
+    def sandbox(self, box: Any) -> None:
+        """Name the container, so Docker's numbers can be put beside the agent."""
+        self._write({"type": "sandbox", "container": box.container_id[:12]})
+
+    def limit(self, maker: str, windows: list[dict[str, Any]], plan: str = "") -> None:
+        """Record how much of the subscription is used. See backend/limits.py for the shape."""
+        if windows:
+            self._write({"type": "limit", "maker": maker, "plan": plan, "windows": windows})
+
     def event(self, kind: str, **kwargs) -> None:
         self._write({"type": kind, **kwargs})
 
@@ -168,10 +179,11 @@ def log_coordinator(kind: str, log_dir: str = "logs", **fields) -> None:
         pass
 
 
-def write_board(stubs: list[dict[str, Any]], solved: set[str], log_dir: str = "logs") -> None:
+def write_board(stubs: list[dict[str, Any]], solved: set[str], log_dir: str = "logs", site: str = "") -> None:
     """Save the competition's challenge list, so unstarted challenges are visible too."""
     board = {
         "ts": time.time(),
+        "site": site,
         "challenges": [
             {"name": c["name"], "category": c.get("category") or "", "value": c.get("value") or 0,
              "solves": c.get("solves") or 0, "solved": c["name"] in solved}

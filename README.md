@@ -91,13 +91,28 @@ Open http://127.0.0.1:8008. Use `--port` for another port and `--logs` for anoth
 | Page | What it answers |
 |------|-----------------|
 | Overview | How much is solved, who is working, what they are doing now, tokens and cost |
+| Agents | One live view per agent: its commands, their output and what the model says. All runs has the table of every run |
 | Challenges | Who is on it, how the race went, the last commands, the notes they shared |
-| Agents | Every run with its status, and how each model compares |
 | Flags | Every flag found, who found it, what the platform said, and what is still missing |
 | Writeups | How each solve was done |
+| Sites | Which CTFs are saved, your score there, which challenges are open. Add a site and download its files here |
+| System | Is Docker ready, what each container uses, how much of the Claude and ChatGPT plans is left, tokens and cost per model |
 
 Press `Ctrl+K` or `/` to jump to any challenge, agent or flag. Colour always means a state: blue is
 working, amber is waiting or not accepted yet, green is accepted, red is rejected or failed.
+
+A saved site needs no more flags. Its id is on its page:
+
+```bash
+uv run ctf-solve --site my-ctf
+```
+
+Only CTFd sites can be saved. They live in `~/.config/ctf-agent/sites.json`, which only you can read
+(`CTF_SITES_FILE` names another file). The page can store a token or password but never shows it again.
+Files go to `challenges/<site id>/`. The dashboard answers only to this computer.
+
+ChatGPT says how much of the plan is left at any time. Claude says it only along with a reply, so the
+number comes from the last run, or from the button on the System page, which sends Haiku one tiny prompt.
 
 The previous single page is still at `/v1`.
 

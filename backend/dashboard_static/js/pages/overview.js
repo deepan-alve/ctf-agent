@@ -84,8 +84,8 @@ function Works({ list, s, rows }) {
 
 export function Overview({ s }) {
   if (!s.totals.challenges) {
-    return h(Fragment, null, el.header({ class: "head" }, el.h1(null, "Overview")), h(Empty, { title: "No challenges yet" }, el.p(null, "Start a solve and the agents show up here as they work."),
-      el.code(null, "ctf-solve --challenge challenges/<name> --platform local")));
+    return h(Fragment, null, el.header({ class: "head" }, el.h1(null, "Overview")), h(Empty, { title: "No challenges yet" }, el.p(null, "Add the CTF you are playing and send the agents. They show up here as they work."),
+      el.a({ class: "btn", href: "/sites" }, "Add a CTF site")));
   }
   const live = s.challenges.filter((c) => c.active).sort((a, b) => b.active - a.active || b.value - a.value);
   const shown = (live.length ? live : [...s.challenges].filter((c) => c.agents).sort((a, b) => b.last - a.last).slice(0, 4)).slice(0, 8);

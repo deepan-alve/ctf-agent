@@ -18,6 +18,9 @@ export function when(ts, now) {
   return a.toDateString() === b.toDateString() ? clock.format(a) : `${day.format(a)} ${clock.format(a)}`;
 }
 
+/** 640 MB, 2.4 GB. The unit Docker and `free -h` count in. */
+export const size = (bytes) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`);
+
 /** 42s, 4m 12s, 2h 05m. */
 export function span(seconds) {
   const s = Math.max(0, Math.round(seconds));

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "./dom.js";
+import { useEffect, useLayoutEffect, useRef, useState } from "./dom.js";
 
 const EVERY_MS = 2000;
 const listeners = new Set();
@@ -59,6 +59,37 @@ export function useJson(url, key) {
     return () => { live = false; };
   }, [url, key]);
   return answer.url === url ? answer : { data: null, missing: false };
+}
+
+/** Fetch JSON every `every` ms while the page is on screen. Returns [answer, ask again now]. */
+export function usePoll(url, every = EVERY_MS) {
+  const [data, set] = useState(null), again = useRef(() => {});
+  useEffect(() => {
+    let live = true, timer = 0, etag = "";
+    const ask = async () => {
+      clearTimeout(timer);
+      try {
+        const r = await fetch(url, { cache: "no-store", headers: etag ? { "If-None-Match": etag } : {} });
+        if (live && r.status === 200) { etag = r.headers.get("ETag") || ""; const body = await r.json(); if (live) set(body); }
+      } catch { /* the banner already says the server is gone */ }
+      clearTimeout(timer);
+      if (live && !document.hidden) timer = setTimeout(ask, every);
+    };
+    const back = () => { if (!document.hidden) ask(); };
+    again.current = ask;
+    ask();
+    document.addEventListener("visibilitychange", back);
+    return () => { live = false; clearTimeout(timer); document.removeEventListener("visibilitychange", back); };
+  }, [url, every]);
+  return [data, () => again.current()];
+}
+
+/** Change something on the server. Always sends JSON, which other websites cannot do. */
+export async function send(method, url, body = {}) {
+  let r;
+  try { r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch { throw new Error("The dashboard server did not answer."); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `The dashboard server failed (${r.status}).`);
+  return r.json();
 }
 
 // ---- addresses: every view and filter has its own URL

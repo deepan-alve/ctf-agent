@@ -161,6 +161,7 @@ class Solver:
         if not self.sandbox._container:
             await self.sandbox.start()
         self.deps.workspace_dir = self.sandbox.workspace_dir
+        self.tracer.sandbox(self.sandbox)
 
         arch_result = await self.sandbox.exec("uname -m", timeout_s=10)
         container_arch = arch_result.stdout.strip() or "unknown"

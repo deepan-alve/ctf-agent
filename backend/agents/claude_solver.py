@@ -19,12 +19,14 @@ from claude_agent_sdk import (
     ClaudeAgentOptions,
     ClaudeSDKClient,
     HookMatcher,
+    RateLimitEvent,
     ResultMessage,
     TextBlock,
 )
 
 from backend.cost_tracker import CostTracker
 from backend.ctfd import CTFdClient
+from backend.limits import claude_windows
 from backend.loop_detect import LoopDetector
 from backend.models import model_id_from_spec
 from backend.output_types import solver_output_json_schema
@@ -90,6 +92,7 @@ class ClaudeSolver:
         await self.sandbox.start()
 
         self._container_id = self.sandbox.container_id
+        self.tracer.sandbox(self.sandbox)
 
         arch_result = await self.sandbox.exec("uname -m", timeout_s=10)
         container_arch = arch_result.stdout.strip() or "unknown"
@@ -337,6 +340,10 @@ class ClaudeSolver:
                     for block in message.content:
                         if isinstance(block, TextBlock):
                             self._findings = block.text[:2000]
+                            self.tracer.model_response(block.text, self._step_count)
+
+                elif isinstance(message, RateLimitEvent):
+                    self.tracer.limit("claude", claude_windows(message.rate_limit_info.raw))
 
                 elif isinstance(message, ResultMessage):
                     self._session_id = message.session_id

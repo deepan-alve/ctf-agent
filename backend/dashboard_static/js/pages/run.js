@@ -40,22 +40,29 @@ export function readSteps(events) {
     } else if (e.type === "tool_result") {
       const call = out.findLast((x) => x.kind === "step" && x.n === e.step);
       if (call) { call.result = output(e.result || ""); call.took = e.ts - call.ts; }
-    } else if (e.type === "submission") out.push({ kind: "flag", ts: e.ts, flag: e.flag, verdict: e.verdict });
+    } else if (e.type === "model_response") { if (e.text?.trim()) out.push({ kind: "say", ts: e.ts, text: e.text.trim() }); }
+    else if (e.type === "submission") out.push({ kind: "flag", ts: e.ts, flag: e.flag, verdict: e.verdict });
     else if (NOTE[e.type]) { const note = NOTE[e.type](e); if (note) out.push({ kind: "note", ts: e.ts, title: note[0], text: note[1], icon: LOOKS[e.type] || "alert" }); }
   }
   return out;
 }
 
+/** What a step ran, in the terms the tool uses. */
+export function ran({ tool, args }) {
+  if (tool === "StructuredOutput") return args.method || "";
+  return args.command ?? args.url ?? args.path ?? args.flag ?? args.message ?? args.text ?? JSON.stringify(args);
+}
+
 const RUNS_ON = { "claude-sdk": "Claude subscription", codex: "Codex subscription", deepseek: "DeepSeek API", bedrock: "Amazon Bedrock", azure: "Azure OpenAI", google: "Gemini API", zen: "OpenCode Zen" };
 const LONG = 600;
 function Step({ x }) {
+  if (x.kind === "say") return el.li({ class: "step say" }, el.span({ class: "n" }, h(Icon, { name: "coordinator", size: 15 })), el.time({ datetime: iso(x.ts) }, timeSec(x.ts)), el.p(null, x.text));
   if (x.kind !== "step") {
     return el.li({ class: "step note", "data-v": x.verdict }, el.span({ class: "n" }, h(Icon, { name: x.kind === "flag" ? "flags" : x.icon, size: 15 })), el.time({ datetime: iso(x.ts) }, timeSec(x.ts)),
       x.kind === "flag" ? el.div({ class: "where" }, el.strong(null, "Flag"), el.span({ class: "flagtext", "data-v": x.verdict }, x.flag), h(Verdict, { v: x.verdict }))
         : el.div(null, el.strong(null, x.title), x.text && el.span({ class: "soft" }, ` ${x.text}`)));
   }
-  const main = x.args.command ?? x.args.url ?? x.args.path ?? x.args.flag ?? x.args.message ?? x.args.text;
-  const body = x.tool === "StructuredOutput" ? x.args.method || "" : main ?? JSON.stringify(x.args);
+  const body = ran(x);
   const long = x.result?.length > LONG;
   return el.li({ class: "step" }, el.span({ class: "n" }, x.n), el.time({ datetime: iso(x.ts) }, timeSec(x.ts)),
     el.div(null, el.div({ class: "cmd" }, !/^bash$/i.test(x.tool) && el.span({ class: "tool" }, x.tool === "StructuredOutput" ? "Final answer" : x.tool), body),
@@ -97,8 +104,8 @@ export function Run({ s, id }) {
       el.div({ class: "stack" },
         el.section({ class: "card" }, el.div({ class: "title" }, el.h2(null, "This run")), h(Facts, { rows: [
           ["Started", when(a.started, s.now)], a.ended && ["Ran for", span(a.elapsed)], ["Steps", count(a.steps)], ["Tries", count(a.tries)],
-          ["Tokens", a.has_tokens ? `${short(a.tokens_in)} in, ${short(a.tokens_out)} out` : "not recorded"], ["Cost", money(a.cost), "At API prices. Agents on a subscription are not billed per token."],
-          a.provider && ["Runs on", RUNS_ON[a.provider] || `${a.provider} API`],
+          ["Tokens", a.has_tokens ? `${short(a.tokens_in)} in, ${short(a.tokens_out)} out` : "not recorded"], a.tokens_cached > 0 && ["From cache", short(a.tokens_cached), "Input the model had already read. It costs about a tenth."], ["Cost", money(a.cost), "At API prices. Agents on a subscription are not billed per token."],
+          a.container && ["Container", el.code(null, a.container)], a.provider && ["Runs on", RUNS_ON[a.provider] || `${a.provider} API`],
           a.takes_over && ["Took over", "from another agent"], a.handed_to && ["Handed to", a.handed_to],
         ] })),
         flags.length > 0 && el.section({ class: "card" }, el.div({ class: "title" }, el.h2(null, flags.length === 1 ? "Flag" : "Flags")), el.ul({ class: "list" }, flags.map((f) => el.li({ class: "tried", key: f.flag },

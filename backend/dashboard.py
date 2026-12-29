@@ -3,6 +3,9 @@
 Reads the files the solvers write (see backend/fleet.py), so it is decoupled
 from the solver process: it works during a run and afterwards for review.
 
+The only things it can change are your saved CTF sites (backend/sites.py). It answers
+this computer only, and it takes changes only from its own pages.
+
 Run:  ctf-dash               live, over logs/
       ctf-dash --demo        a simulated CTF, to see the pages with a full floor
 Env:  CTF_LOGS_DIR (default logs/), CTF_DASH_PORT (default 8008)
@@ -13,16 +16,26 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
+import shutil
+import sys
+from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any
 
 import click
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from backend.config import Settings
+from backend.dock import Dock
 from backend.fleet import Fleet
+from backend.limits import Limits
+from backend.sites import Sites, default_path
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
 STATIC = Path(__file__).parent / "dashboard_static"
 
 # Traces hold text from hostile challenge servers. The pages build DOM nodes, never
@@ -44,12 +57,80 @@ def _etagged(request: Request, body: dict[str, Any], *, ignore: str = "") -> Res
     return JSONResponse(body, headers=headers)
 
 
-def create_app(fleet: Fleet, demo: bool = False) -> FastAPI:
+def _allowed(request: Request) -> bool:
+    """Keep other websites out: this server has no password, and any open tab can call it.
+
+    A page that points its own domain at 127.0.0.1 shows that domain in Host. A page that
+    posts across sites shows its own address in Origin, and it cannot send JSON.
+    """
+    host = request.headers.get("host", "")
+    if host.rsplit(":", 1)[0] not in LOCAL_HOSTS:
+        return False
+    if request.method in ("GET", "HEAD"):
+        return True
+    origin = request.headers.get("origin")
+    return (origin is None or origin == f"http://{host}") and request.headers.get("content-type") == "application/json"
+
+
+def create_app(fleet: Fleet, sites: Sites, limits: Limits, dock: Any, demo: bool = False) -> FastAPI:
     app = FastAPI(title="CTF Agent", docs_url=None, redoc_url=None, openapi_url=None)
+    solve = _solve_command()
+
+    @app.middleware("http")
+    async def only_this_computer(request: Request, call_next):
+        if not _allowed(request):
+            return JSONResponse({"detail": "Open the dashboard at 127.0.0.1 or localhost."}, status_code=403)
+        return await call_next(request)
 
     @app.get("/api/state")
     def api_state(request: Request) -> Response:
-        return _etagged(request, {**fleet.state(), "demo": demo}, ignore="now")
+        return _etagged(request, {**fleet.state(), "demo": demo, "solve": solve}, ignore="now")
+
+    @app.get("/api/live")
+    def api_live(request: Request) -> Response:
+        return _etagged(request, fleet.live())
+
+    @app.get("/api/system")
+    async def api_system(stats: bool = False) -> Response:
+        heard = await run_in_threadpool(fleet.limits)
+        return JSONResponse({"docker": await dock.read(stats), "limits": limits.read(heard)},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/limits/{maker}")
+    async def api_limits(maker: str) -> Response:
+        if maker not in limits.ask:
+            raise HTTPException(404, "No such plan")
+        await limits.refresh(maker)
+        return JSONResponse({"limits": limits.read(await run_in_threadpool(fleet.limits), ask=False)})
+
+    @app.get("/api/sites")
+    def api_sites(request: Request) -> Response:
+        return _etagged(request, {"sites": sites.listing(), "folder": str(sites.challenges)})
+
+    @app.post("/api/sites")
+    async def api_add_site(request: Request) -> Response:
+        return await _change(sites.add(await _body(request)))
+
+    @app.patch("/api/sites/{site_id}")
+    async def api_change_site(site_id: str, request: Request) -> Response:
+        return await _change(sites.change(site_id, await _body(request)))
+
+    @app.delete("/api/sites/{site_id}")
+    async def api_remove_site(site_id: str) -> Response:
+        async def remove() -> dict[str, Any]:
+            sites.remove(site_id)
+            return {"removed": True}
+        return await _change(remove())
+
+    @app.post("/api/sites/{site_id}/check")
+    async def api_check_site(site_id: str) -> Response:
+        return await _change(sites.check(site_id))
+
+    @app.post("/api/sites/{site_id}/pull")
+    async def api_pull_site(site_id: str) -> Response:
+        async def pull() -> dict[str, Any]:
+            return sites.pull(site_id)
+        return await _change(pull())
 
     @app.get("/api/lanes")
     def api_lanes(request: Request, challenge: str) -> Response:
@@ -113,6 +194,38 @@ def create_app(fleet: Fleet, demo: bool = False) -> FastAPI:
     return app
 
 
+def _solve_command() -> str:
+    """How to start a solve from the project folder, with the same code this dashboard runs."""
+    code = os.environ.get("PYTHONPATH")
+    same = f"PYTHONPATH={shlex.quote(code)} " if code else ""
+    if shutil.which("ctf-solve"):
+        return f"{same}ctf-solve"
+    script = Path(sys.executable).with_name("ctf-solve")
+    if script.exists():
+        return f"{same}{script.relative_to(Path.cwd()) if script.is_relative_to(Path.cwd()) else script}"
+    return f"{same}python -m backend.cli"
+
+
+async def _body(request: Request) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Send a JSON object")
+    return body
+
+
+async def _change(work: Awaitable[dict[str, Any]]) -> Response:
+    """Answer a change to the sites. The reader can fix every one of these errors."""
+    try:
+        return JSONResponse(await work)
+    except KeyError:
+        raise HTTPException(404, "No such site") from None
+    except ValueError as e:
+        return JSONResponse({"saved": False, "error": str(e)})
+
+
 def _v1_run(a: dict[str, Any], flags: list[dict[str, Any]]) -> dict[str, Any]:
     status = {"found": "solved", "handed_over": "refusal", "gave_up": "gave_up", "failed": "error",
               "working": "in_progress", "waiting": "in_progress", "starting": "in_progress"}
@@ -126,7 +239,11 @@ def _v1_run(a: dict[str, Any], flags: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-app = create_app(Fleet(Path(os.environ.get("CTF_LOGS_DIR", "logs")), Path("challenges"), Path("writeups")))
+def live_app(logs: Path) -> FastAPI:
+    """The dashboard over this folder's own files."""
+    sites = Sites(default_path(), Path("challenges"))
+    fleet = Fleet(logs, Path("challenges"), Path("writeups"), sites.solved)
+    return create_app(fleet, sites, Limits(logs), Dock(Settings()))
 
 
 @click.command()
@@ -137,13 +254,12 @@ def run(port: int, logs: Path | None, demo: bool) -> None:
     """Watch every agent: who is working, on what, and what they found."""
     import uvicorn
 
-    target = app
     if demo:
         from backend.demo import start_demo
 
-        target = create_app(start_demo(), demo=True)
-    elif logs:
-        target = create_app(Fleet(logs, Path("challenges"), Path("writeups")))
+        target = create_app(*start_demo(), demo=True)
+    else:
+        target = live_app(logs or Path(os.environ.get("CTF_LOGS_DIR", "logs")))
     click.echo(f"Dashboard: http://127.0.0.1:{port}" + ("  (demo data)" if demo else ""))
     uvicorn.run(target, host="127.0.0.1", port=port, log_level="warning")
 

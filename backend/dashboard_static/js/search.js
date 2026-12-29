@@ -3,14 +3,14 @@ import { STATE, STATUS, VERDICT } from "./format.js";
 import { Icon, Kind, Mark, nameOf } from "./parts.js";
 import { go, url } from "./store.js";
 
-const PAGES = [["Overview", "/"], ["Challenges", "/challenges"], ["Agents", "/agents"], ["Flags", "/flags"], ["Writeups", "/writeups"]];
+const PAGES = [["Overview", "/"], ["Challenges", "/challenges"], ["Agents", "/agents"], ["Flags", "/flags"], ["Writeups", "/writeups"], ["Sites", "/sites", "add a ctf site ctfd token"], ["System", "/system", "docker containers usage limits plan tokens cost"], ["Runs", "/agents?show=all", "all agents table models"]];
 
 function matches(s, q) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const hit = (text) => words.every((w) => text.toLowerCase().includes(w));
   const all = [
     ...s.challenges.map((c) => ({ key: `c${c.name}`, href: url("challenges", c.name), icon: h(Kind, { category: c.category }), title: c.name, sub: STATE[c.state], text: `${c.name} ${c.category} ${STATE[c.state]}` })),
-    ...PAGES.map(([word, href]) => ({ key: href, href, icon: h(Icon, { name: word.toLowerCase(), stroke: 1.8 }), title: word, sub: "Page", text: word })),
+    ...PAGES.map(([word, href, also = ""]) => ({ key: href, href, icon: h(Icon, { name: word === "Runs" ? "agents" : word.toLowerCase(), stroke: 1.8 }), title: word, sub: "Page", text: `${word} ${also}` })),
     ...s.agents.map((a) => ({ key: a.id, href: url("agents", a.id), icon: h(Mark, { a, size: 16 }), title: `${nameOf(a)} on ${a.challenge}`, sub: STATUS[a.status][0], text: `${nameOf(a)} ${a.challenge} ${STATUS[a.status][0]}` })),
     ...s.flags.map((f) => ({ key: f.challenge + f.flag, href: url("challenges", f.challenge), icon: h(Icon, { name: "flags", stroke: 1.8 }), title: f.flag, sub: VERDICT[f.verdict][0], text: `${f.flag} ${f.challenge}` })),
   ];

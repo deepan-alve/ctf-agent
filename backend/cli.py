@@ -29,12 +29,13 @@ def _setup_logging(verbose: bool = False) -> None:
 
 
 @click.command()
+@click.option("--site", default=None, help="A CTF site saved in ctf-dash")
 @click.option("--ctfd-url", default=None, help="CTFd URL (overrides .env)")
 @click.option("--ctfd-token", default=None, help="CTFd API token (overrides .env)")
 @click.option("--image", default="ctf-sandbox", help="Docker sandbox image name")
 @click.option("--models", multiple=True, help="Model specs (default: all configured)")
 @click.option("--challenge", default=None, help="Solve a single challenge directory")
-@click.option("--challenges-dir", default="challenges", help="Directory for challenge files")
+@click.option("--challenges-dir", default=None, help="Directory for challenge files (default: challenges, or challenges/<site>)")
 @click.option("--no-submit", is_flag=True, help="Dry run — don't submit flags")
 @click.option("--platform", default=None, type=click.Choice(["ctfd", "htb", "web", "local"]), help="Submission platform (default: ctfd)")
 @click.option("--coordinator-model", default=None, help="Model for coordinator (default: claude-opus-4-6)")
@@ -43,12 +44,13 @@ def _setup_logging(verbose: bool = False) -> None:
 @click.option("--msg-port", default=0, type=int, help="Operator message port (0 = auto)")
 @click.option("-v", "--verbose", is_flag=True, help="Verbose logging")
 def main(
+    site: str | None,
     ctfd_url: str | None,
     ctfd_token: str | None,
     image: str,
     models: tuple[str, ...],
     challenge: str | None,
-    challenges_dir: str,
+    challenges_dir: str | None,
     no_submit: bool,
     platform: str | None,
     coordinator_model: str | None,
@@ -64,6 +66,14 @@ def main(
     _setup_logging(verbose)
 
     settings = Settings(sandbox_image=image)
+    if site:
+        from backend.sites import use_site
+        try:
+            folder = use_site(settings, site)
+        except ValueError as e:
+            raise click.UsageError(str(e)) from None
+        challenges_dir = challenges_dir or str(folder)
+    challenges_dir = challenges_dir or "challenges"
     if ctfd_url:
         settings.ctfd_url = ctfd_url
     if ctfd_token:

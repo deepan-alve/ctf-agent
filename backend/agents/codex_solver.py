@@ -22,6 +22,7 @@ from typing import Any
 
 from backend.cost_tracker import CostTracker
 from backend.ctfd import CTFdClient
+from backend.limits import codex_windows
 from backend.loop_detect import LoopDetector
 from backend.models import model_id_from_spec, supports_vision
 from backend.output_types import solver_output_json_schema
@@ -173,6 +174,7 @@ class CodexSolver:
 
     async def start(self) -> None:
         await self.sandbox.start()
+        self.tracer.sandbox(self.sandbox)
 
         arch_result = await self.sandbox.exec("uname -m", timeout_s=10)
         container_arch = arch_result.stdout.strip() or "unknown"
@@ -302,6 +304,8 @@ class CodexSolver:
                     phase = item.get("phase")  # "commentary" | "final_answer" | null
                     if text:
                         self._findings = text[:2000]
+                        if text.lstrip()[:1] != "{":
+                            self.tracer.model_response(text, self._step_count)
                         if phase != "commentary" and text.lstrip()[:1] == "{":
                             try:
                                 parsed = json.loads(text)
@@ -336,6 +340,11 @@ class CodexSolver:
                 else:
                     self._turn_error = None
                 self._turn_done.set()
+
+            # Notification: how much of the ChatGPT plan is used
+            elif method == "account/rateLimits/updated":
+                limits = params.get("rateLimits") or {}
+                self.tracer.limit("openai", codex_windows(limits), str(limits.get("planType") or ""))
 
             # Notification: token usage updated
             # params: {threadId, turnId, tokenUsage: {last: TokenUsageBreakdown, total: TokenUsageBreakdown}}

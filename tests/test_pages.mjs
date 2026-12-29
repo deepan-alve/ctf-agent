@@ -3,16 +3,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const js = "../backend/dashboard_static/js/";
-const { span, money, short } = await import(`${js}format.js`);
+const { span, money, short, size } = await import(`${js}format.js`);
 const { output, readSteps } = await import(`${js}pages/run.js`);
 const { markdown } = await import(`${js}pages/writeups.js`);
 const { score, ticks } = await import(`${js}chart.js`);
 const { columns } = await import(`${js}pages/overview.js`);
+const { across, tail } = await import(`${js}pages/agents.js`);
+const { payer, pressure, tightest } = await import(`${js}pages/system.js`);
 
 test("times read the way people say them", () => {
   assert.deepEqual([0, 59.6, 252, 7500].map(span), ["0s", "1m 00s", "4m 12s", "2h 05m"]);
   assert.deepEqual([0, 0.004, 1.5].map(money), ["$0.00", "<$0.01", "$1.50"]);
   assert.deepEqual([9999, 1234567].map(short), ["9,999", "1.2M"]);
+  assert.deepEqual([5 * 1024 ** 2, 2.35 * 1024 ** 3].map(size), ["5 MB", "2.4 GB"]);
 });
 
 test("shell results lose their Python wrapping", () => {
@@ -50,4 +53,20 @@ test("the score line ends on the real total", () => {
 
 test("no challenge card is left alone on a row when a tighter grid avoids it", () => {
   assert.deepEqual([[4, 1636], [4, 1004], [5, 1636], [3, 700], [1, 1636], [6, 340]].map(([n, w]) => columns(n, w)), [4, 2, 3, 2, 1, 1]);
+});
+
+test("a live tile keeps the end of long output, and what the model said", () => {
+  assert.equal(tail("a\nb\nc\n\n", 2), "\u2026\nb\nc");
+  assert.equal(tail("a\nb\n", 2), "a\nb");
+  assert.deepEqual(readSteps([{ type: "model_response", step: 1, ts: 1, text: "Trying ROP." }]).map((x) => [x.kind, x.text]), [["say", "Trying ROP."]]);
+  assert.deepEqual([1, 5, 9, 13, 14].map((n) => across(n, 1680)), [1, 3, 3, 4, 4]);
+  assert.deepEqual([340, 900, 1300].map((w) => across(14, w)), [1, 2, 3]);
+});
+
+test("a plan warns by its fullest window, and only API keys are billed", () => {
+  assert.deepEqual([0.5, 0.8, 0.93, 1].map((used) => pressure({ used, status: "allowed" })[1]), ["", "Running low", "Nearly out", "Used up"]);
+  assert.equal(pressure({ used: null, status: "rejected" })[1], "Used up");
+  assert.equal(tightest({ windows: [{ key: "5h", used: 0.2 }, { key: "week", used: 0.6 }, { key: "x", used: null }] }).key, "week");
+  assert.equal(tightest({ windows: [] }), undefined);
+  assert.deepEqual([{ provider: "claude-sdk" }, { provider: "codex" }, { provider: "", brand: "claude" }, { provider: "deepseek", brand: "deepseek" }].map(payer), ["Claude plan", "ChatGPT plan", "Claude plan", "API key"]);
 });
