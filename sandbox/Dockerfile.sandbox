@@ -57,7 +57,7 @@ RUN apt-get update && apt-get install -y curl gnupg2 \
     || echo "Podman install failed (non-fatal) — nested containers will not be available"
 
 # ── radare2 ───────────────────────────────────────────────────────────────────
-RUN git clone --depth=1 https://github.com/radareorg/radare2 /tmp/r2 \
+RUN git clone --depth=1 --branch 6.2.6 https://github.com/radareorg/radare2 /tmp/r2 \
     && cd /tmp/r2 && bash sys/install.sh --install \
     && ldconfig \
     && r2 -v \
@@ -70,7 +70,8 @@ RUN git clone --depth=1 https://github.com/keeganryan/flatter /tmp/flatter \
     && cmake --build /tmp/flatter/build -j$(nproc) \
     && cmake --install /tmp/flatter/build \
     && ldconfig \
-    && rm -rf /tmp/flatter
+    && rm -rf /tmp/flatter \
+    || echo "flatter build failed (non-fatal) — lattice reduction unavailable"
 
 # ── uv (fast Python package manager) ─────────────────────────────────────────
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -85,7 +86,8 @@ RUN apt-get update && apt-get install -y libmhash-dev libmcrypt-dev libjpeg-dev 
     && git clone --depth=1 https://github.com/RickdeJager/stegseek /tmp/stegseek \
     && cmake -S /tmp/stegseek -B /tmp/stegseek/build \
     && cmake --build /tmp/stegseek/build --target install \
-    && rm -rf /tmp/stegseek
+    && rm -rf /tmp/stegseek \
+    || echo "stegseek build failed (non-fatal)"
 
 # ── Python CTF libraries (system python3) ────────────────────────────────────
 RUN pip3 install --no-cache-dir --upgrade pip setuptools wheel
@@ -122,7 +124,8 @@ RUN git clone --depth=1 https://github.com/RsaCtfTool/RsaCtfTool /opt/RsaCtfTool
 
 # ── CADO-NFS (Number Field Sieve — large integer factoring + DLP) ─────────────
 RUN git clone --depth=1 https://gitlab.inria.fr/cado-nfs/cado-nfs.git /opt/cado-nfs \
-    && cd /opt/cado-nfs && make -j$(nproc)
+    && cd /opt/cado-nfs && make -j$(nproc) \
+    || echo "cado-nfs build failed (non-fatal) — NFS factoring unavailable"
 RUN printf '#!/bin/bash\n\
 BUILD_PARENT=/opt/cado-nfs/build\n\
 H=$(hostname)\n\
