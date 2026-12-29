@@ -73,7 +73,7 @@ class ClaudeSolver:
             cpus=getattr(settings, "container_cpus", 2.0),
         )
         self.loop_detector = LoopDetector()
-        self.tracer = SolverTracer(meta.name, self.model_id)
+        self.tracer = SolverTracer(meta.name, model_spec)
         self.agent_name = f"{meta.name}/{self.model_id}"
 
         self._client: ClaudeSDKClient | None = None
@@ -165,6 +165,7 @@ class ClaudeSolver:
                             self._confirmed = True
                             self._flag = flag_val
                             self.tracer.event("flag_confirmed", flag=flag_val, step=self._step_count)
+                    self.tracer.submission(flag_val, result_msg, self._step_count)
                     # Rewrite to an echo so Bash returns the submission result
                     return {
                         "hookSpecificOutput": {
@@ -220,8 +221,12 @@ class ClaudeSolver:
                         confirmed = False
                         if self.no_submit:
                             confirmed = True
+                            self.tracer.submission(
+                                flag_val, f'DRY RUN: would submit "{flag_val}"', self._step_count
+                            )
                         elif self.submit_fn:
-                            _display, confirmed = await self.submit_fn(flag_val)
+                            display, confirmed = await self.submit_fn(flag_val)
+                            self.tracer.submission(flag_val, display, self._step_count)
                         if confirmed:
                             self._flag = flag_val
                             self._confirmed = True
@@ -297,7 +302,7 @@ class ClaudeSolver:
 
         self._client = ClaudeSDKClient(options=options)
         await self._client.__aenter__()
-        self.tracer.event("start", challenge=self.meta.name, model=self.model_id)
+        self.tracer.start(self.meta, self.model_id)
         logger.info(f"[{self.agent_name}] Claude SDK solver started")
 
     async def run_until_done_or_gave_up(self) -> SolverResult:
@@ -335,10 +340,8 @@ class ClaudeSolver:
 
                 elif isinstance(message, ResultMessage):
                     self._session_id = message.session_id
-                    # total_cost_usd is a running session total, so take the
-                    # latest value rather than summing (which overcounts turns).
-                    turn_cost = getattr(message, "total_cost_usd", 0.0)
-                    self._cost_usd = turn_cost
+                    # total_cost_usd is a running total for the session, not this turn's cost.
+                    self._cost_usd = getattr(message, "total_cost_usd", None) or self._cost_usd
                     msg_usage = getattr(message, "usage", None) or {}
                     if not isinstance(msg_usage, dict):
                         msg_usage = vars(msg_usage) if hasattr(msg_usage, "__dict__") else {}
@@ -354,7 +357,7 @@ class ClaudeSolver:
                         input_tokens=int(msg_usage.get("input_tokens", 0) or 0),
                         output_tokens=int(msg_usage.get("output_tokens", 0) or 0),
                         cache_read=int(msg_usage.get("cache_read_input_tokens", msg_usage.get("cache_read_tokens", 0)) or 0),
-                        cost_usd=turn_cost,
+                        cost_usd=self._cost_usd,
                     )
 
                     output = getattr(message, "structured_output", None)

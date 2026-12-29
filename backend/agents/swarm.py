@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -67,6 +68,7 @@ class ChallengeSwarm:
     _submitted_flags: set[str] = field(default_factory=set)  # dedup exact flags
     _last_submit_time: dict[str, float] = field(default_factory=dict)  # per-model last submit timestamp
     message_bus: ChallengeMessageBus = field(default_factory=ChallengeMessageBus)
+    swarm_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     def _create_solver(self, model_spec: str):
         """Create the right solver type based on provider.
@@ -195,6 +197,7 @@ class ChallengeSwarm:
     async def _run_solver(self, model_spec: str) -> SolverResult | None:
         solver = self._create_solver(model_spec)
         self.solvers[model_spec] = solver
+        solver.tracer.event("swarm", id=self.swarm_id)
 
         try:
             result, final_solver = await self._run_solver_loop(solver, model_spec)
@@ -204,7 +207,9 @@ class ChallengeSwarm:
             logger.error(f"[{self.meta.name}/{model_spec}] Fatal: {e}", exc_info=True)
             return None
         finally:
-            await solver.stop()
+            # A handoff swaps the solver. If the task is cancelled after that, `solver`
+            # is still the old one, and the replacement would keep its container.
+            await self.solvers.get(model_spec, solver).stop()
 
     async def _run_solver_loop(self, solver, model_spec: str) -> tuple[SolverResult, SolverProtocol]:
         """Inner loop: start → run → bump → run → ..."""
@@ -225,6 +230,7 @@ class ChallengeSwarm:
                     and result.findings_summary
                     and not result.findings_summary.startswith(("Error:", "Turn failed:"))):
                 self.findings[model_spec] = result.findings_summary
+                solver.tracer.event("finding", text=result.findings_summary[:500])
                 await self.message_bus.post(model_spec, result.findings_summary[:500])
 
             if result.status == FLAG_FOUND:
@@ -259,6 +265,7 @@ class ChallengeSwarm:
                     logger.warning(
                         f"[{self.meta.name}/{model_spec}] Refusal — handing off to {fallback_spec}"
                     )
+                    solver.tracer.event("handoff", to=fallback_spec, reason="refusal")
                     existing_sandbox = solver.sandbox
                     solver.sandbox = None  # type: ignore[assignment]  # keep container alive
                     await solver.stop()
@@ -270,6 +277,7 @@ class ChallengeSwarm:
                         f"Progress so far:\n{result.findings_summary}\n\nContinue and finish it."
                     )
                     self.solvers[model_spec] = fb
+                    fb.tracer.event("swarm", id=self.swarm_id, takes_over=model_spec)
                     await fb.start()
                     solver = fb
                     continue
@@ -283,12 +291,14 @@ class ChallengeSwarm:
                     logger.warning(
                         f"[{self.meta.name}/{model_spec}] Quota exhausted — falling back to {fallback_spec}"
                     )
+                    solver.tracer.event("handoff", to=fallback_spec, reason="quota")
                     existing_sandbox = solver.sandbox
                     # Detach sandbox from old solver so stop() doesn't destroy it
                     solver.sandbox = None  # type: ignore[assignment]
                     await solver.stop()
                     solver = self._create_pydantic_solver(fallback_spec, sandbox=existing_sandbox, owns_sandbox=True)
                     self.solvers[model_spec] = solver
+                    solver.tracer.event("swarm", id=self.swarm_id, takes_over=model_spec)
                     await solver.start()
                     continue
                 # No fallback available, treat as error
@@ -314,11 +324,10 @@ class ChallengeSwarm:
 
                 bump_count += 1
                 # Cooldown between bumps — check cancellation during wait
+                cooldown = min(bump_count * 30, 300)
+                solver.tracer.event("wait", until=time.time() + cooldown, tries=bump_count)
                 try:
-                    await asyncio.wait_for(
-                        self.cancel_event.wait(),
-                        timeout=min(bump_count * 30, 300),
-                    )
+                    await asyncio.wait_for(self.cancel_event.wait(), timeout=cooldown)
                     break  # cancelled during cooldown
                 except TimeoutError:
                     pass  # cooldown elapsed, proceed with bump

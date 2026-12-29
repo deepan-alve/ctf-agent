@@ -28,7 +28,7 @@ from backend.models import (
 from backend.output_types import FlagFound
 from backend.prompts import ChallengeMeta, build_prompt, list_distfiles
 from backend.sandbox import DockerSandbox
-from backend.solver_base import CANCELLED, CORRECT_MARKERS, ERROR, FLAG_FOUND, GAVE_UP, SolverResult
+from backend.solver_base import CANCELLED, ERROR, FLAG_FOUND, GAVE_UP, SolverResult
 from backend.tools.flag import submit_flag
 from backend.tools.sandbox import (
     bash,
@@ -42,7 +42,7 @@ from backend.tools.sandbox import (
     write_file,
 )
 from backend.tools.vision import view_image
-from backend.tracing import SolverTracer
+from backend.tracing import SolverTracer, verdict_of
 
 logger = logging.getLogger(__name__)
 
@@ -80,10 +80,11 @@ class TracingToolset(WrapperToolset[SolverDeps]):
         if loop_status == "warn":
             result = f"{result}\n\n{LOOP_WARNING_MESSAGE}" if isinstance(result, str) else result
 
-        # Check for confirmed flag. Use startswith, not substring: "CORRECT"
-        # is a substring of "INCORRECT", which would mark rejects as confirmed.
-        if name == "submit_flag" and result_str.lstrip().startswith(CORRECT_MARKERS):
-            self.tracer.event("flag_confirmed", tool=name, step=step)
+        if name == "submit_flag":
+            flag = str(tool_args.get("flag", "")).strip()
+            self.tracer.submission(flag, result_str, step)
+            if verdict_of(result_str) == "accepted":
+                self.tracer.event("flag_confirmed", tool=name, flag=flag, step=step)
 
         if step % 5 == 0 and ctx.deps.message_bus and isinstance(result, str):
             from backend.tools.core import do_check_findings
@@ -146,7 +147,7 @@ class Solver:
             cost_tracker=cost_tracker,
         )
         self.loop_detector = LoopDetector()
-        self.tracer = SolverTracer(meta.name, self.model_id)
+        self.tracer = SolverTracer(meta.name, model_spec)
         self.agent_name = f"{meta.name}/{self.model_id}"
         self._agent: Agent[SolverDeps, FlagFound] | None = None
         self._messages: list = []
@@ -202,7 +203,7 @@ class Solver:
             output_type=FlagFound,
         )
 
-        self.tracer.event("start", challenge=self.meta.name, model=self.model_id)
+        self.tracer.start(self.meta, self.model_id)
         logger.info(f"[{self.agent_name}] Solver started")
 
     async def run_until_done_or_gave_up(self) -> SolverResult:

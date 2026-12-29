@@ -153,7 +153,7 @@ class CodexSolver:
         )
         self.use_vision = supports_vision(model_spec)
         self.loop_detector = LoopDetector()
-        self.tracer = SolverTracer(meta.name, self.model_id)
+        self.tracer = SolverTracer(meta.name, model_spec)
         self.agent_name = f"{meta.name}/{self.model_id}"
 
         self._proc: asyncio.subprocess.Process | None = None
@@ -226,7 +226,7 @@ class CodexSolver:
         # ThreadStartResponse: result.thread.id
         self._thread_id = resp.get("result", {}).get("thread", {}).get("id", "")
 
-        self.tracer.event("start", challenge=self.meta.name, model=self.model_id)
+        self.tracer.start(self.meta, self.model_id)
         logger.info(f"[{self.agent_name}] Codex solver started (thread={self._thread_id})")
 
     async def _rpc(self, method: str, params: dict | None = None) -> dict:
@@ -431,12 +431,15 @@ class CodexSolver:
         elif name == "submit_flag":
             flag = args.get("flag", "")
             if self.no_submit:
-                return f'DRY RUN — would submit "{flag}"'
+                display = f'DRY RUN — would submit "{flag}"'
+                self.tracer.submission(flag, display, self._step_count)
+                return display
             if self.submit_fn:
                 display, is_confirmed = await self.submit_fn(flag)
             else:
                 from backend.tools.core import do_submit_flag
                 display, is_confirmed = await do_submit_flag(self.ctfd, self.meta.name, flag)
+            self.tracer.submission(flag, display, self._step_count)
             if is_confirmed:
                 self._confirmed = True
                 self._flag = flag
@@ -526,7 +529,7 @@ class CodexSolver:
         self.tracer.event("bump", insights=insights[:500])
 
     def _result(self, status: str) -> SolverResult:
-        self.tracer.event("finish", status=status, flag=self._flag, confirmed=self._confirmed)
+        self.tracer.event("finish", status=status, flag=self._flag, confirmed=self._confirmed, cost_usd=round(self._cost_usd, 4))
         return SolverResult(
             flag=self._flag, status=status,
             findings_summary=self._findings[:2000],
