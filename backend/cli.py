@@ -36,6 +36,7 @@ def _setup_logging(verbose: bool = False) -> None:
 @click.option("--challenge", default=None, help="Solve a single challenge directory")
 @click.option("--challenges-dir", default="challenges", help="Directory for challenge files")
 @click.option("--no-submit", is_flag=True, help="Dry run — don't submit flags")
+@click.option("--platform", default=None, type=click.Choice(["ctfd", "htb", "web", "local"]), help="Submission platform (default: ctfd)")
 @click.option("--coordinator-model", default=None, help="Model for coordinator (default: claude-opus-4-6)")
 @click.option("--coordinator", default="claude", type=click.Choice(["claude", "codex"]), help="Coordinator backend")
 @click.option("--max-challenges", default=10, type=int, help="Max challenges solved concurrently")
@@ -49,6 +50,7 @@ def main(
     challenge: str | None,
     challenges_dir: str,
     no_submit: bool,
+    platform: str | None,
     coordinator_model: str | None,
     coordinator: str,
     max_challenges: int,
@@ -66,11 +68,14 @@ def main(
         settings.ctfd_url = ctfd_url
     if ctfd_token:
         settings.ctfd_token = ctfd_token
+    if platform:
+        settings.platform = platform
     settings.max_concurrent_challenges = max_challenges
 
     model_specs = list(models) if models else list(DEFAULT_MODELS)
 
     console.print("[bold]CTF Agent v2[/bold]")
+    console.print(f"  Platform: {settings.platform}")
     console.print(f"  CTFd: {settings.ctfd_url}")
     console.print(f"  Models: {', '.join(model_specs)}")
     console.print(f"  Image: {settings.sandbox_image}")
@@ -114,12 +119,8 @@ async def _run_single(
     meta = ChallengeMeta.from_yaml(meta_path)
     console.print(f"[bold]Challenge:[/bold] {meta.name} ({meta.category}, {meta.value} pts)")
 
-    ctfd = CTFdClient(
-        base_url=settings.ctfd_url,
-        token=settings.ctfd_token,
-        username=settings.ctfd_user,
-        password=settings.ctfd_pass,
-    )
+    from backend.platforms import get_platform
+    ctfd = get_platform(settings)
     cost_tracker = CostTracker()
 
     swarm = ChallengeSwarm(
@@ -168,6 +169,13 @@ async def _run_coordinator(
     settings.container_cpus = budget.per_container_cpus
     configure_semaphore(budget.max_concurrent)
     await cleanup_orphan_containers()
+    from backend.platforms import get_platform
+    if not get_platform(settings).supports_polling():
+        console.print(
+            f"[red]Coordinator mode needs a polling platform (ctfd). "
+            f"'{settings.platform}' is submit-only. Use --challenge <dir> for one-shot solving.[/red]"
+        )
+        return
     console.print(f"[bold]Starting coordinator ({coordinator_backend}, Ctrl+C to stop)...[/bold]\n")
 
     if coordinator_backend == "codex":

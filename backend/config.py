@@ -42,4 +42,14 @@ class Settings(BaseSettings):
     deepseek_base_url: str = ""
     refusal_fallback_spec: str = ""  # e.g. "deepseek/deepseek-chat"; empty disables handoff
 
+    # Platform selection (ctfd = full/polling; htb, web = submit-only; local = offline)
+    platform: str = "ctfd"
+    htb_base_url: str = "https://ctf.hackthebox.com"
+    htb_token: str = ""
+    web_submit_url: str = ""
+    web_flag_field: str = "flag"
+    web_challenge_field: str = ""
+    web_success_regex: str = "correct|solved|accepted"
+    web_headers_json: str = ""
+
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}

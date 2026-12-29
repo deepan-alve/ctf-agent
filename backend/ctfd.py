@@ -270,6 +270,9 @@ class CTFdClient:
 
         return str(ch_dir)
 
+    def supports_polling(self) -> bool:
+        return True
+
     async def close(self) -> None:
         if self._client:
             await self._client.aclose()
