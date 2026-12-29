@@ -4,7 +4,10 @@ Decision: build in **Python**, on the `verialabs/ctf-agent` engine, with our
 product layer on top. This file is the phase-by-phase plan and the end goal
 state. See `ARCHITECTURE.md` for the engine map and module-level design.
 
-Status: design only. Nothing built or installed yet. Phase 0 is next.
+Status: Phases 0-7 built on this machine (branch design/arch-roadmap),
+validated at unit and smoke level. The live refusal-router test is pending a
+DeepSeek host key, and specialist solve-rate is not yet benchmarked. Not
+pushed (origin is the upstream verialabs repo).
 
 Each phase lists: **Goal**, **In it** (the work), **Done when** (exit test),
 **Depends on**.
