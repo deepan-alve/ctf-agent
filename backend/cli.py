@@ -97,8 +97,12 @@ async def _run_single(
     from backend.prompts import ChallengeMeta
     from backend.sandbox import cleanup_orphan_containers, configure_semaphore
 
-    max_containers = max_challenges * len(model_specs)
-    configure_semaphore(max_containers)
+    from backend.governor import compute_budget
+    budget = compute_budget(settings, requested=max_challenges * len(model_specs))
+    budget.log()
+    settings.container_memory_limit = budget.per_container_memory
+    settings.container_cpus = budget.per_container_cpus
+    configure_semaphore(budget.max_concurrent)
     await cleanup_orphan_containers()
 
     challenge_path = Path(challenge_dir)
@@ -157,8 +161,12 @@ async def _run_coordinator(
     """Run the full coordinator (continuous until Ctrl+C)."""
     from backend.sandbox import cleanup_orphan_containers, configure_semaphore
 
-    max_containers = max_challenges * len(model_specs)
-    configure_semaphore(max_containers)
+    from backend.governor import compute_budget
+    budget = compute_budget(settings, requested=max_challenges * len(model_specs))
+    budget.log()
+    settings.container_memory_limit = budget.per_container_memory
+    settings.container_cpus = budget.per_container_cpus
+    configure_semaphore(budget.max_concurrent)
     await cleanup_orphan_containers()
     console.print(f"[bold]Starting coordinator ({coordinator_backend}, Ctrl+C to stop)...[/bold]\n")
 

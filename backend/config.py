@@ -30,4 +30,11 @@ class Settings(BaseSettings):
     max_attempts_per_challenge: int = 3
     container_memory_limit: str = "16g"
 
+    # Resource governor (sizes container concurrency + limits to the host)
+    ram_reserve_fraction: float = 0.7
+    core_reserve: int = 2
+    per_container_ram_gb: int = 4
+    container_cpus: float = 2.0
+    max_concurrent_cap: int = 10
+
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
