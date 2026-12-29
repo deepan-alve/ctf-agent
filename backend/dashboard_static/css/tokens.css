@@ -1,0 +1,52 @@
+/* One place for every value. Greys are pure neutral. Only flags carry colour. */
+@font-face { font-family: Barlow; src: url(../fonts/Barlow-Regular.ttf); font-weight: 400; font-display: swap; }
+@font-face { font-family: Barlow; src: url(../fonts/Barlow-Medium.ttf); font-weight: 500; font-display: swap; }
+@font-face { font-family: Barlow; src: url(../fonts/Barlow-SemiBold.ttf); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; src: url(../fonts/BarlowCondensed-Medium.ttf); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; src: url(../fonts/BarlowCondensed-SemiBold.ttf); font-weight: 600; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(../fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+
+  --ground: #161617;
+  --panel: #1c1c1d;
+  --raised: #242425;
+  --pressed: #2c2c2e;
+  --line: #2b2b2d;
+  --line-strong: #3d3d40;
+
+  --ink: #ededee;
+  --ink-2: #b4b4b7;
+  --ink-3: #8c8c90;
+
+  /* The brand: logo, main button, small marks. Never a ground. */
+  --mulberry: #b23a5b;
+  --mulberry-ink: #e08ba1;
+
+  /* Flag cloth: the five colours of the signal alphabet, faded by weather. */
+  --cloth-red: #bd4a3c;
+  --cloth-blue: #40699f;
+  --cloth-yellow: #d6ab47;
+  --cloth-white: #e3e4e6;
+  --cloth-black: #2a2a2c;
+
+  --sans: Barlow, system-ui, sans-serif;
+  --narrow: "Barlow Condensed", Barlow, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --t-xs: 0.75rem;
+  --t-s: 0.8125rem;
+  --t-m: 0.9375rem;
+  --t-l: 1.125rem;
+  --t-xl: 1.625rem;
+  --t-hero: 4rem;
+
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px;
+  --r-s: 4px; --r-m: 7px;
+  --gutter: max(var(--s6), env(safe-area-inset-left), env(safe-area-inset-right));
+
+  --ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --hoist: cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+@media (max-width: 720px) { :root { --gutter: max(var(--s4), env(safe-area-inset-left), env(safe-area-inset-right)); --t-hero: 3.25rem; } }

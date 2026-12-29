@@ -1,155 +1,152 @@
-"""FastAPI dashboard over solver trace logs.
+"""Dashboard server: every agent, what it is doing, and what it found.
 
-Reads the JSONL traces SolverTracer writes to logs/ (live, as solves run) and
-serves a single-page dashboard. Decoupled from the solver process: it works
-during a run and afterwards for review.
+Reads the files the solvers write (see backend/fleet.py), so it is decoupled
+from the solver process: it works during a run and afterwards for review.
 
-Run:  ctf-dash        (or: uvicorn backend.dashboard:app --port 8008)
+Run:  ctf-dash               live, over logs/
+      ctf-dash --demo        a simulated CTF, to see the pages with a full floor
 Env:  CTF_LOGS_DIR (default logs/), CTF_DASH_PORT (default 8008)
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+import click
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
-LOGS_DIR = Path(os.environ.get("CTF_LOGS_DIR", "logs"))
-INDEX = Path(__file__).parent / "dashboard_static" / "index.html"
+from backend.fleet import Fleet
 
-app = FastAPI(title="CTF Agent Dashboard")
+STATIC = Path(__file__).parent / "dashboard_static"
 
-
-def _read_events(path: Path) -> list[dict[str, Any]]:
-    events: list[dict[str, Any]] = []
-    try:
-        for line in path.read_text(errors="replace").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                events.append(json.loads(line))
-            except Exception:
-                continue
-    except Exception:
-        pass
-    return events
+# Traces hold text from hostile challenge servers. The pages build DOM nodes, never
+# HTML strings, and this policy stops anything that would still get through.
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
 
 
-def _summarize(path: Path) -> dict[str, Any]:
-    events = _read_events(path)
-    challenge = ""
-    model = ""
-    status = "in_progress"
-    flag: str | None = None
-    steps = 0
-    cost = 0.0
-    last_ts = 0.0
-    last_label = ""
-    tokens_in = 0
-    tokens_out = 0
-    tokens_cached = 0
+def _etagged(request: Request, body: dict[str, Any], *, ignore: str = "") -> Response:
+    """Send JSON, or 304 when nothing but `ignore` changed since the last poll."""
+    digest = hashlib.sha1(
+        json.dumps({k: v for k, v in body.items() if k != ignore}).encode(), usedforsecurity=False
+    ).hexdigest()
+    headers = {"ETag": f'"{digest}"', "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == headers["ETag"]:
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(body, headers=headers)
 
-    for e in events:
-        t = e.get("type")
-        if isinstance(e.get("ts"), (int, float)):
-            last_ts = e["ts"]
-        if t == "start":
-            challenge = e.get("challenge", challenge)
-            model = e.get("model", model)
-        if isinstance(e.get("step"), int):
-            steps = max(steps, e["step"])
-        if isinstance(e.get("cost_usd"), (int, float)):
-            cost = max(cost, float(e["cost_usd"]))
-        if t == "usage":
-            tokens_in += int(e.get("input_tokens", 0) or 0)
-            tokens_out += int(e.get("output_tokens", 0) or 0)
-            tokens_cached += int(e.get("cache_read_tokens", 0) or 0)
-        if t == "tool_call":
-            last_label = f"call {e.get('tool', '?')}"
-        elif t == "tool_result":
-            last_label = f"result {e.get('tool', '?')}"
-        elif t == "refusal_detected":
-            last_label = "refusal detected"
-        if t == "flag_confirmed" or (t == "finish" and e.get("status") == "flag_found"):
-            status = "solved"
-            flag = e.get("flag") or flag
-        elif t == "finish" and status != "solved":
-            s = e.get("status")
-            if s == "gave_up":
-                status = "gave_up"
-            elif s == "refusal":
-                status = "refusal"
-            elif s in ("error", "quota_error"):
-                status = "error"
 
-    if not challenge:
-        challenge = path.stem.replace("trace-", "")
+def create_app(fleet: Fleet, demo: bool = False) -> FastAPI:
+    app = FastAPI(title="CTF Agent", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.get("/api/state")
+    def api_state(request: Request) -> Response:
+        return _etagged(request, {**fleet.state(), "demo": demo}, ignore="now")
+
+    @app.get("/api/lanes")
+    def api_lanes(request: Request, challenge: str) -> Response:
+        return _etagged(request, fleet.lanes(challenge))
+
+    @app.get("/api/trace/{agent_id}")
+    def api_trace(agent_id: str, after: int = 0) -> Response:
+        trace = fleet.trace(agent_id, after)
+        if trace is None:
+            raise HTTPException(404, "No such agent")
+        return JSONResponse(trace, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/writeups")
+    def api_writeups() -> Response:
+        return JSONResponse({"writeups": fleet.writeup_list()})
+
+    @app.get("/api/writeups/{name}")
+    def api_writeup(name: str) -> Response:
+        text = fleet.writeup(name)
+        if text is None:
+            raise HTTPException(404, "No such writeup")
+        return JSONResponse({"name": name, "text": text})
+
+    # The previous single-page dashboard, kept at /v1 with the two calls it makes.
+    @app.get("/api/runs")
+    def api_runs() -> Response:
+        state = fleet.state()
+        runs = [_v1_run(a, state["flags"]) for a in state["agents"]]
+        totals = state["totals"]
+        return JSONResponse({
+            "runs": runs, "logs_dir": str(fleet.logs),
+            "solved": sum(1 for r in runs if r["status"] == "solved"),
+            "running": totals["working"] + totals["waiting"], "done": totals["done"],
+            "tokens": totals["tokens_in"] + totals["tokens_out"], "cost": totals["cost"],
+        })
+
+    @app.get("/api/run/{name}")
+    def api_run(name: str) -> Response:
+        agent_id = name.removesuffix(".jsonl")
+        trace = fleet.trace(agent_id)
+        state = fleet.state()
+        agent = next((a for a in state["agents"] if a["id"] == agent_id), None)
+        if trace is None or agent is None:
+            raise HTTPException(404, "not found")
+        return JSONResponse({"file": name, "summary": _v1_run(agent, state["flags"]), "events": trace["events"]})
+
+    @app.get("/v1")
+    def v1() -> Response:
+        return FileResponse(STATIC / "v1.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/{page:path}")
+    def page(page: str) -> Response:
+        if page.startswith("api/"):
+            raise HTTPException(404, "No such endpoint")
+        return FileResponse(STATIC / "index.html", headers={
+            "Content-Security-Policy": CSP, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
+        })
+
+    return app
+
+
+def _v1_run(a: dict[str, Any], flags: list[dict[str, Any]]) -> dict[str, Any]:
+    status = {"found": "solved", "handed_over": "refusal", "gave_up": "gave_up", "failed": "error",
+              "working": "in_progress", "waiting": "in_progress", "starting": "in_progress"}
     return {
-        "file": path.name,
-        "challenge": challenge,
-        "model": model,
-        "status": status,
-        "flag": flag,
-        "steps": steps,
-        "cost_usd": round(cost, 4),
-        "events": len(events),
-        "last_ts": last_ts,
-        "last_label": last_label,
-        "tokens_in": tokens_in,
-        "tokens_out": tokens_out,
-        "tokens_cached": tokens_cached,
-        "tokens": tokens_in + tokens_cached + tokens_out,
+        "file": f"{a['id']}.jsonl", "challenge": a["challenge"], "model": a["spec"],
+        "status": status.get(a["status"], "gave_up"),
+        "flag": next((f["flag"] for f in flags if a["id"] in f["agents"]), None),
+        "steps": a["steps"], "cost_usd": a["cost"], "events": a["steps"], "last_ts": a["last"],
+        "last_label": (a["doing"] or {}).get("tool", ""),
+        "tokens": a["tokens_in"] + a["tokens_out"], "tokens_out": a["tokens_out"],
     }
 
 
-@app.get("/api/runs")
-def api_runs() -> JSONResponse:
-    if not LOGS_DIR.exists():
-        return JSONResponse({"runs": [], "logs_dir": str(LOGS_DIR)})
-    files = sorted(LOGS_DIR.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
-    runs = [_summarize(p) for p in files]
-    now = time.time()
-    terminal = ("solved", "gave_up", "refusal", "error")
-    return JSONResponse(
-        {
-            "runs": runs,
-            "logs_dir": str(LOGS_DIR),
-            "solved": sum(1 for r in runs if r["status"] == "solved"),
-            "running": sum(1 for r in runs if r["status"] == "in_progress" and now - r["last_ts"] < 25),
-            "done": sum(1 for r in runs if r["status"] in terminal),
-            "tokens_in": sum(r["tokens_in"] for r in runs),
-            "tokens_out": sum(r["tokens_out"] for r in runs),
-            "tokens_cached": sum(r["tokens_cached"] for r in runs),
-            "tokens": sum(r["tokens"] for r in runs),
-            "cost": round(sum(r["cost_usd"] for r in runs), 4),
-        }
-    )
+app = create_app(Fleet(Path(os.environ.get("CTF_LOGS_DIR", "logs")), Path("challenges"), Path("writeups")))
 
 
-@app.get("/api/run/{name}")
-def api_run(name: str) -> JSONResponse:
-    if "/" in name or ".." in name or not name.endswith(".jsonl"):
-        raise HTTPException(400, "bad name")
-    path = LOGS_DIR / name
-    if not path.exists():
-        raise HTTPException(404, "not found")
-    return JSONResponse({"file": name, "summary": _summarize(path), "events": _read_events(path)})
-
-
-@app.get("/")
-def index() -> HTMLResponse:
-    if INDEX.exists():
-        return HTMLResponse(INDEX.read_text())
-    return HTMLResponse("<h1>dashboard_static/index.html missing</h1>", status_code=500)
-
-
-def run() -> None:
+@click.command()
+@click.option("--port", default=lambda: int(os.environ.get("CTF_DASH_PORT", "8008")), type=int, help="Port (8008)")
+@click.option("--logs", default=None, type=click.Path(path_type=Path), help="Trace folder (logs/)")
+@click.option("--demo", is_flag=True, help="Show a simulated CTF. Touches none of your files.")
+def run(port: int, logs: Path | None, demo: bool) -> None:
+    """Watch every agent: who is working, on what, and what they found."""
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("CTF_DASH_PORT", "8008")))
+    target = app
+    if demo:
+        from backend.demo import start_demo
+
+        target = create_app(start_demo(), demo=True)
+    elif logs:
+        target = create_app(Fleet(logs, Path("challenges"), Path("writeups")))
+    click.echo(f"Dashboard: http://127.0.0.1:{port}" + ("  (demo data)" if demo else ""))
+    uvicorn.run(target, host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    run()
