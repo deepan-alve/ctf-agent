@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from backend.specialists import specialist_block
 from backend.tools.core import IMAGE_EXTS_FOR_VISION as IMAGE_EXTS
 
 
@@ -92,6 +93,7 @@ def build_prompt(
     if meta.tags:
         lines.append(f"**Tags**    : {', '.join(meta.tags)}")
     lines += ["", "## Description", meta.description or "_No description provided._", ""]
+    lines += specialist_block(meta.category)
 
     if conn_info:
         if re.match(r"^https?://", conn_info):
