@@ -231,5 +231,24 @@ def msg(message: str, port: int, host: str) -> None:
         sys.exit(1)
 
 
+@click.command()
+@click.argument("source")
+@click.option("--name", default=None, help="Challenge name (default: filename)")
+@click.option("--category", default=None, help="Override the auto-detected category")
+@click.option("--description", default="", help="Challenge description")
+@click.option("--challenges-dir", default="challenges", help="Output directory")
+def ingest(source: str, name: str | None, category: str | None, description: str, challenges_dir: str) -> None:
+    """Scaffold a local challenge from a file or folder, then solve it."""
+    from backend.intake import make_challenge
+
+    try:
+        d = make_challenge(source, name, category, description, challenges_dir)
+    except Exception as e:
+        console.print(f"[red]ingest failed:[/red] {e}")
+        sys.exit(1)
+    console.print(f"[green]Created[/green] {d}")
+    console.print(f"Solve it:  ctf-solve --challenge {d} --platform local --no-submit")
+
+
 if __name__ == "__main__":
     main()

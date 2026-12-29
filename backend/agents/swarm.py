@@ -238,6 +238,11 @@ class ChallengeSwarm:
                     )
                 except Exception:
                     pass
+                try:
+                    from backend.writeup import write_solve
+                    write_solve(self.meta, result)
+                except Exception:
+                    pass
                 logger.info(
                     f"[{self.meta.name}] Flag found by {model_spec}: {result.flag}"
                 )

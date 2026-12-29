@@ -23,6 +23,7 @@ dependencies = [
 ctf-solve = "backend.cli:main"
 ctf-msg = "backend.cli:msg"
 ctf-dash = "backend.dashboard:run"
+ctf-ingest = "backend.cli:ingest"
 
 [build-system]
 requires = ["hatchling"]
