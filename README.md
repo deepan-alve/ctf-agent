@@ -76,6 +76,38 @@ uv run ctf-solve \
   -v
 ```
 
+## Dashboard
+
+```bash
+# Watch the agents live, or look back at old runs. Reads logs/, challenges/ and writeups/.
+uv run ctf-dash
+
+# See every page with a simulated CTF. Costs nothing and touches none of your files.
+uv run ctf-dash --demo
+```
+
+Open http://127.0.0.1:8008. Use `--port` for another port and `--logs` for another trace folder.
+
+| Page | What it answers |
+|------|-----------------|
+| Overview | How much is solved, who is working, what they are doing now, tokens and cost |
+| Challenges | Who is on it, how the race went, the last commands, the notes they shared |
+| Agents | Every run with its status, and how each model compares |
+| Flags | Every flag found, who found it, what the platform said, and what is still missing |
+| Writeups | How each solve was done |
+
+Each challenge is a flag on a pole. The flag is the maritime signal for the first letter of its
+category, and it climbs from idle to working to found to accepted.
+
+The previous single page is still at `/v1`.
+
+Tests need no extra packages:
+
+```bash
+uv run python -m unittest discover tests
+node --test tests/test_pages.mjs
+```
+
 ## Coordinator Backends
 
 ```bash
