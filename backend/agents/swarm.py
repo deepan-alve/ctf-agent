@@ -230,6 +230,14 @@ class ChallengeSwarm:
             if result.status == FLAG_FOUND:
                 self.cancel_event.set()
                 self.winner = result
+                try:
+                    from backend.knowledge import record_solve_from_trace
+                    record_solve_from_trace(
+                        self.meta.name, self.meta.category, model_spec,
+                        result.flag, result.log_path, result.findings_summary,
+                    )
+                except Exception:
+                    pass
                 logger.info(
                     f"[{self.meta.name}] Flag found by {model_spec}: {result.flag}"
                 )

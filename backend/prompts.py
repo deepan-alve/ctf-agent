@@ -94,6 +94,11 @@ def build_prompt(
         lines.append(f"**Tags**    : {', '.join(meta.tags)}")
     lines += ["", "## Description", meta.description or "_No description provided._", ""]
     lines += specialist_block(meta.category)
+    try:
+        from backend.knowledge import kb_block
+        lines += kb_block(meta.category, meta.name)
+    except Exception:
+        pass
 
     if conn_info:
         if re.match(r"^https?://", conn_info):
