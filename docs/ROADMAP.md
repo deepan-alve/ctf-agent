@@ -71,17 +71,31 @@ Each phase ends in a **demonstrable milestone**. The spine (0 to 3) is sequentia
   parallel execs never exceed the budget. No LLM yet.
 
 ### Phase 1 - Subscription brain, single solve
-- `ctfr-brain`: a Rust **MCP sandbox server** exposing `bash/read/write/list/
-  submit_flag/notify` tools backed by Phase 0.
-- Driver that runs `claude -p` headless on the Ultra subscription with
-  `--mcp-config` + `--allowed-tools` + `--output-format stream-json`, parsing
-  tool-use / tool-result / final events.
+- `ctfr-brain`: a Rust **HTTP MCP server** exposing sandbox tools
+  (`exec/read/write/list/submit_flag/notify`) backed by Phase 0. HTTP, not stdio,
+  because Claude Code launches stdio servers itself from the config `command`; an
+  HTTP server keeps the container and governor state in our own process.
+- Driver runs `claude -p` headless on the Ultra subscription pointed at that server
+  via `--mcp-config` + `--strict-mcp-config`, with
+  `--output-format stream-json --verbose` parsed for tool-use / tool-result /
+  result events. Multi-turn via `--resume <session_id>` (one process per turn),
+  not the undocumented stream-json stdin format.
+- **No host tools:** run with `--tools ""` so every action goes through the MCP
+  sandbox. CTF distfiles are untrusted input; the brain never gets the host shell.
+- **Subscription hardening:** auth via `CLAUDE_CODE_OAUTH_TOKEN`
+  (`claude setup-token`); strip `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` /
+  cloud-provider vars from the child env (any present key overrides the plan and
+  bills per token); set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`; **pin the CLI version
+  and never use `--bare`** (it ignores the OAuth token and is slated to become the
+  `-p` default).
+- Keep cwd controlled with `--setting-sources user`: a challenge's own
+  `.claude/settings.json` must never be trusted (workspace-trust would run its hooks).
 - One-solver loop over one local challenge; cost/usage capture; JSONL trace;
-  prompt builder (port the logic from `prompts.py`).
+  prompt builder.
 - **Done when:** one local challenge is solved end to end on the subscription and
   the flag is verified. First "it actually works" milestone.
-- Note: gated on the subscription-CLI feasibility check (MCP + restricted tools +
-  stream-json while staying on the plan). Confirming now.
+- Status: feasibility **confirmed** against the Claude Code docs (MCP, tool
+  restriction, stream-json and hooks all work headless while staying on the plan).
 
 ### Phase 2 - Refusal router + DeepSeek fallback
 - `ctfr-models`: OpenAI-compatible client for the uncensored DeepSeek host
@@ -164,6 +178,13 @@ the Strix/ARTEX-grade product in the goal state.
 
 - **Subscription-first brain.** Reasoning stays on the Ultra plan; DeepSeek is
   touched only for steps Claude refuses.
+- **Subscription policy and plan limits.** OAuth on a subscription is meant for
+  ordinary individual Claude Code use, so this stays a **personal tool on your own
+  login**; if it is ever shared or productized it must switch to API keys or
+  per-user sign-in. A wide parallel swarm hits plan limits fast, so keep the number
+  of subscription-backed Claude solvers small and let the cheap DeepSeek host carry
+  the parallel breadth. Overflow to paid API or the Ultra credits is the fallback,
+  not the plan.
 - **Governed concurrency always.** No code path may start containers without going
   through the governor.
 - **CTF-only scope.** No real-target scope/authorization/recording machinery.
