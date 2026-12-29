@@ -172,6 +172,18 @@ class Solver:
 
         model = resolve_model(self.model_spec, self.settings)
         model_settings = resolve_model_settings(self.model_spec)
+        # Model-layer refusal router: wrap API-path models so a refusal routes
+        # to the uncensored fallback transparently (full history preserved).
+        fallback_spec = getattr(self.settings, "refusal_fallback_spec", "")
+        if (
+            fallback_spec
+            and fallback_spec != self.model_spec
+            and provider_from_spec(fallback_spec) not in ("claude-sdk", "codex")
+        ):
+            from backend.agents.routing_model import FallbackRoutingModel
+            model = FallbackRoutingModel(
+                model, resolve_model(fallback_spec, self.settings), label=fallback_spec
+            )
         raw_toolset = _build_toolset(self.deps)
         toolset = TracingToolset(
             wrapped=raw_toolset,
