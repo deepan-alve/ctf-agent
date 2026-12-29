@@ -15,11 +15,14 @@ dependencies = [
     "rich",
     "click",
     "markdownify",
+    "fastapi",
+    "uvicorn",
 ]
 
 [project.scripts]
 ctf-solve = "backend.cli:main"
 ctf-msg = "backend.cli:msg"
+ctf-dash = "backend.dashboard:run"
 
 [build-system]
 requires = ["hatchling"]

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CTF Agent</title>
+<style>
+  :root {
+    --bg: #141417;
+    --surface: #1b1b20;
+    --surface-2: #212128;
+    --line: #2a2a31;
+    --line-strong: #3a3a44;
+    --fg: #e8e8ec;
+    --muted: #9a9aa4;
+    --faint: #6f6f78;
+    --accent: #b23a5b;        /* mulberry, accent only */
+    --accent-weak: #7e2a41;
+    --danger: #c9655f;
+    --warn: #cBa24e;
+    --radius-badge: 4px;
+    --radius-card: 10px;
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: var(--sans); font-weight: 300;
+    -webkit-font-smoothing: antialiased; letter-spacing: 0.1px;
+  }
+  .app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: var(--s4) var(--s6); border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: var(--s3); }
+  .mark {
+    width: 26px; height: 26px; border-radius: 6px; flex: none;
+    background: var(--accent); display: grid; place-items: center;
+    color: #fff; font-weight: 700; font-size: 14px; font-family: var(--mono);
+  }
+  .brand h1 { font-size: 15px; font-weight: 700; margin: 0; }
+  .brand span { color: var(--faint); font-size: 12px; margin-left: 2px; font-weight: 300; }
+  .hstats { display: flex; align-items: center; gap: var(--s6); color: var(--muted); font-size: 13px; }
+  .hstats b { color: var(--fg); font-weight: 700; }
+  .hstats .accent { color: var(--accent); }
+  .ctl {
+    font: inherit; font-size: 12px; color: var(--fg);
+    background: var(--surface); border: 1px solid var(--line-strong);
+    border-radius: var(--radius-badge); padding: 6px 10px; cursor: pointer;
+    transition: border-color 150ms var(--ease);
+  }
+  .ctl:hover { border-color: var(--accent); }
+  .ctl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ctl[aria-pressed="false"] { color: var(--muted); }
+
+  /* Master-detail fills the whole window */
+  .body { display: grid; grid-template-columns: 380px 1fr; min-height: 0; }
+  .runlist { border-right: 1px solid var(--line); overflow: auto; padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
+  .detail { overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+
+  .badge {
+    flex: none; font-size: 10px; font-weight: 700; letter-spacing: 0.6px;
+    text-transform: uppercase; padding: 3px 8px; border-radius: var(--radius-badge);
+    border: 1px solid var(--line-strong); color: var(--muted); white-space: nowrap;
+  }
+  .badge.solved { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .badge.refusal { color: var(--warn); border-color: #5a4a2a; }
+  .badge.error { color: var(--danger); border-color: #5a3330; }
+  .badge.in_progress { color: var(--fg); border-color: var(--accent-weak); }
+
+  /* Run row */
+  .row {
+    text-align: left; background: var(--surface); border: 1px solid var(--line);
+    border-left: 3px solid transparent; border-radius: var(--radius-card);
+    padding: var(--s3) var(--s4); cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+    transition: border-color 150ms var(--ease), background 150ms var(--ease);
+  }
+  .row:hover { border-color: var(--line-strong); }
+  .row.sel { border-left-color: var(--accent); background: var(--surface-2); }
+  .row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row .top { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+  .row .nm { font-size: 14px; font-weight: 700; }
+  .row .md { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+  .row .mt { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+  /* Detail */
+  .dhead { padding: var(--s6); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s3); }
+  .dtitle { display: flex; align-items: center; gap: var(--s3); }
+  .dtitle h2 { font-size: 28px; font-weight: 700; margin: 0; }
+  .dmodel { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .dflag { font-family: var(--mono); font-size: 15px; color: var(--accent); word-break: break-all; }
+  .tiles { display: flex; gap: var(--s3); flex-wrap: wrap; }
+  .tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--s3) var(--s4); min-width: 110px; }
+  .tile .n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tile .k { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; }
+
+  .tlwrap { flex: 1; overflow: auto; padding: var(--s4) var(--s6); min-height: 0; }
+  .tlhead { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: 0.6px; margin: 0 0 var(--s3); font-weight: 700; }
+  .ev { display: grid; grid-template-columns: 60px 1fr; gap: var(--s4); padding: 7px 0; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12px; }
+  .ev .ty { color: var(--faint); }
+  .ev .ty.key { color: var(--accent); }
+  .ev .tx { color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+  .ev .tx b { color: var(--fg); font-weight: 700; }
+
+  .empty { color: var(--muted); font-size: 14px; margin: auto; text-align: center; padding: var(--s8); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="mark">C</div>
+      <h1>CTF Agent <span>solver runs</span></h1>
+    </div>
+    <div class="hstats">
+      <div><b id="n-total">0</b> runs</div>
+      <div><b class="accent" id="n-solved">0</b> solved</div>
+      <div id="updated">updated just now</div>
+      <button class="ctl" id="auto" aria-pressed="true">Auto-refresh on</button>
+    </div>
+  </header>
+  <div class="body">
+    <nav class="runlist" id="runlist" aria-label="Runs"></nav>
+    <section class="detail" id="detail"></section>
+  </div>
+</div>
+<script>
+const $ = (s, r=document) => r.querySelector(s);
+const runlist = $("#runlist"), detail = $("#detail");
+let selected = null, auto = true;
+
+const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const ago = ts => { if (!ts) return ""; const d = Math.max(0, Date.now()/1000 - ts);
+  return d<60 ? Math.floor(d)+"s ago" : d<3600 ? Math.floor(d/60)+"m ago" : Math.floor(d/3600)+"h ago"; };
+const LABEL = { solved:"solved", in_progress:"working", gave_up:"gave up", refusal:"refusal", error:"error" };
+const badgeCls = st => st === "gave_up" ? "" : st;
+
+function rowEl(r) {
+  const st = r.status || "in_progress";
+  const el = document.createElement("button");
+  el.className = "row" + (selected === r.file ? " sel" : "");
+  el.type = "button";
+  el.innerHTML = `
+    <div class="top"><span class="nm">${esc(r.challenge)}</span><span class="badge ${badgeCls(st)}">${LABEL[st]||st}</span></div>
+    <div class="md">${esc(r.model || "unknown model")}</div>
+    <div class="mt">${r.steps} steps &middot; $${(r.cost_usd||0).toFixed(2)} &middot; ${esc(r.last_label||"idle")} &middot; ${ago(r.last_ts)}</div>`;
+  el.onclick = () => { selected = r.file; refresh(); };
+  return el;
+}
+
+const EVLABEL = { tool_call:"call", tool_result:"res", flag_confirmed:"flag", refusal_detected:"refuse", finish:"done", bump:"bump", error:"err", start:"start", turn_complete:"turn", usage:"usage", stop:"stop" };
+const KEYEV = new Set(["flag_confirmed","refusal_detected","finish","error","bump"]);
+
+function evEl(e) {
+  const ty = EVLABEL[e.type] || e.type || "?";
+  let tx;
+  if (e.type === "tool_call") tx = `<b>${esc(e.tool)}</b> ${esc(JSON.stringify(e.args||"")).slice(0,200)}`;
+  else if (e.type === "tool_result") tx = `<b>${esc(e.tool)}</b> ${esc(String(e.result||"")).slice(0,200)}`;
+  else if (e.type === "finish") tx = `<b>${esc(e.status)}</b> ${e.flag?esc(e.flag):""}`;
+  else tx = esc(JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k])=>!["ts","type"].includes(k))))).slice(0,220);
+  return `<div class="ev"><span class="ty ${KEYEV.has(e.type)?"key":""}">${esc(ty)}</span><span class="tx">${tx}</span></div>`;
+}
+
+async function renderDetail() {
+  if (!selected) { detail.innerHTML = `<div class="empty">Select a run to see its live timeline.<br>Start a solve and traces stream in here.</div>`; return; }
+  let d; try { d = await (await fetch("/api/run/"+encodeURIComponent(selected))).json(); } catch { return; }
+  const s = d.summary, st = s.status;
+  detail.innerHTML = `
+    <div class="dhead">
+      <div class="dtitle"><h2>${esc(s.challenge)}</h2><span class="badge ${badgeCls(st)}">${LABEL[st]||st}</span></div>
+      <div class="dmodel">${esc(s.model||"unknown model")}</div>
+      ${s.flag ? `<div class="dflag">${esc(s.flag)}</div>` : ""}
+      <div class="tiles">
+        <div class="tile"><div class="n">${s.steps}</div><div class="k">steps</div></div>
+        <div class="tile"><div class="n">$${(s.cost_usd||0).toFixed(2)}</div><div class="k">cost</div></div>
+        <div class="tile"><div class="n">${s.events}</div><div class="k">events</div></div>
+        <div class="tile"><div class="n">${ago(s.last_ts)||"-"}</div><div class="k">last event</div></div>
+      </div>
+    </div>
+    <div class="tlwrap"><div class="tlhead">Timeline</div>${(d.events||[]).map(evEl).join("") || '<div class="empty">no events yet</div>'}</div>`;
+}
+
+async function refresh() {
+  let data; try { data = await (await fetch("/api/runs")).json(); } catch { return; }
+  const runs = data.runs || [];
+  $("#n-total").textContent = runs.length;
+  $("#n-solved").textContent = data.solved || 0;
+  $("#updated").textContent = "updated " + new Date().toLocaleTimeString();
+  if (!selected && runs.length) selected = runs[0].file;    // auto-select latest so detail fills
+  runlist.innerHTML = "";
+  for (const r of runs) runlist.appendChild(rowEl(r));
+  await renderDetail();
+}
+
+$("#auto").onclick = (e) => { auto = !auto; const b = e.currentTarget;
+  b.setAttribute("aria-pressed", String(auto)); b.textContent = auto ? "Auto-refresh on" : "Auto-refresh off"; };
+refresh();
+setInterval(() => { if (auto) refresh(); }, 3000);
+</script>
+</body>
+</html>
