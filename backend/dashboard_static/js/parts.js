@@ -84,7 +84,7 @@ export const Team = ({ agents }) => {
 const Elapsed = ({ a }) => span(useNow() - a.started);
 const Retry = ({ until }) => { const left = until - useNow(); return left > 0 ? `Waiting ${span(left)}` : "Back soon"; };
 export const Badge = ({ tone, icon, children, title }) => el.span({ class: "badge", "data-tone": tone, title }, h(Icon, { name: icon, size: 12, stroke: 2.6 }), children);
-const LOOK = { starting: ["blue", "spin"], working: ["blue", "spin"], waiting: ["amber", "clock"], found: ["green", "check"], handed_over: ["grey", "right"], gave_up: ["grey", "pause"], failed: ["red", "x"], stopped: ["grey", "x"], lost: ["red", "alert"] };
+const LOOK = { starting: ["blue", "spin"], working: ["blue", "spin"], waiting: ["amber", "clock"], paused: ["amber", "pause"], found: ["green", "check"], handed_over: ["grey", "right"], gave_up: ["grey", "pause"], failed: ["red", "x"], stopped: ["grey", "x"], lost: ["red", "alert"] };
 export const Status = ({ a, timed = false }) => {
   const [word, why] = STATUS[a.status], [tone, icon] = LOOK[a.status];
   return h(Badge, { tone, icon, title: why || undefined }, a.status === "waiting" && a.wait_until ? h(Retry, { until: a.wait_until })

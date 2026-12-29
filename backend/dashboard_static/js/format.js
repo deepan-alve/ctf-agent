@@ -42,6 +42,7 @@ export const STATUS = {
   starting: ["Starting", "Waiting for a container."],
   working: ["Working", "Running a command or thinking."],
   waiting: ["Waiting", "Had no luck. Tries again after a pause, with notes from the other agents."],
+  paused: ["Paused", "You paused it. Message it or resume it to carry on."],
   found: ["Found flag", ""],
   handed_over: ["Handed over", "Another model took over in the same container."],
   gave_up: ["Gave up", "Ended without a flag."],
@@ -49,7 +50,7 @@ export const STATUS = {
   stopped: ["Stopped", "Called off before it found a flag."],
   lost: ["Lost", "The process is gone, and it never closed this run."],
 };
-export const ACTIVE = new Set(["starting", "working", "waiting"]);
+export const ACTIVE = new Set(["starting", "working", "waiting", "paused"]);
 
 export const VERDICT = {
   accepted: ["Accepted", "check"],

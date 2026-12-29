@@ -28,7 +28,17 @@ from backend.models import model_id_from_spec, supports_vision
 from backend.output_types import solver_output_json_schema
 from backend.prompts import ChallengeMeta, build_prompt, list_distfiles
 from backend.sandbox import DockerSandbox
-from backend.solver_base import CANCELLED, ERROR, FLAG_FOUND, GAVE_UP, QUOTA_ERROR, SolverResult
+from backend.solver_base import (
+    CANCELLED,
+    ENDED,
+    ERROR,
+    FLAG_FOUND,
+    GAVE_UP,
+    PAUSED,
+    QUOTA_ERROR,
+    SWITCH,
+    SolverResult,
+)
 from backend.tools.core import (
     do_bash,
     do_list_files,
@@ -114,11 +124,20 @@ SANDBOX_TOOLS = [
         "description": "Send a strategic message to the coordinator (e.g. flag format discovery, shared vulnerability, request for help).",
         "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}, "required": ["message"]},
     },
+    {
+        "name": "hand_off",
+        "description": ("Pass this authorized, sandboxed CTF challenge to a teammate model. Use it for a step you are "
+                        "not the right model to do: a specialist (an uncensored model with no over-refusal) takes over "
+                        "this same container with your notes and finishes it. Give a short reason."),
+        "inputSchema": {"type": "object", "properties": {"reason": {"type": "string"}}},
+    },
 ]
 
 
 class CodexSolver:
     """Codex solver speaking the actual app-server JSON-RPC 2.0 protocol."""
+
+    can_steer = True  # the app-server takes a message mid-turn via turn/steer
 
     def __init__(
         self,
@@ -133,6 +152,7 @@ class CodexSolver:
         submit_fn=None,
         message_bus=None,
         notify_coordinator=None,
+        sandbox: DockerSandbox | None = None,
     ) -> None:
         self.model_spec = model_spec
         self.model_id = model_id_from_spec(model_spec)
@@ -147,7 +167,7 @@ class CodexSolver:
         self.no_submit = no_submit
         self.submit_fn = submit_fn
 
-        self.sandbox = DockerSandbox(
+        self.sandbox = sandbox or DockerSandbox(
             image=getattr(settings, "sandbox_image", "ctf-sandbox"),
             challenge_dir=challenge_dir,
             memory_limit=getattr(settings, "container_memory_limit", "4g"),
@@ -157,14 +177,18 @@ class CodexSolver:
         self.tracer = SolverTracer(meta.name, model_spec)
         self.agent_name = f"{meta.name}/{self.model_id}"
 
+        self.control = None  # a backend.control.Control, set when the dashboard can reach this run
+        self.handoff_to = ""  # set when the model asks to hand the challenge to a teammate
         self._proc: asyncio.subprocess.Process | None = None
         self._thread_id: str | None = None
+        self._turn_id: str = ""
         self._step_count = 0
         self._flag: str | None = None
         self._confirmed = False
         self._findings = ""
         self._cost_usd = 0.0
         self._bump_insights: str | None = None
+        self._handoff_brief: str | None = None
         self._structured_output: dict | None = None
         self._turn_error: str | None = None
         self._compact_requested = False
@@ -204,8 +228,10 @@ class CodexSolver:
         # thread/start — personality is enum, system prompt in baseInstructions
         # Prepend sandbox path reminder to prevent models from using host paths
         tool_names = [t["name"] for t in SANDBOX_TOOLS]
+        from backend import control as control_mod
         sandbox_preamble = (
-            "IMPORTANT: You are running inside a Docker sandbox. "
+            control_mod.OPERATOR_NOTE
+            + "IMPORTANT: You are running inside a Docker sandbox. "
             "All files are under /challenge/ — distfiles at /challenge/distfiles/, "
             "workspace at /challenge/workspace/. Do NOT use any paths outside /challenge/. "
             f"Your tools: {', '.join(tool_names)}. Use these for ALL operations.\n\n"
@@ -466,6 +492,13 @@ class CodexSolver:
                 await self.notify_coordinator(args.get("message", ""))
                 return "Message sent to coordinator."
             return "No coordinator connected."
+        elif name == "hand_off":
+            target = getattr(self.settings, "refusal_fallback_spec", "") or ""
+            self.handoff_to = target
+            self.tracer.event("handoff_requested", reason=str(args.get("reason", ""))[:300], step=self._step_count)
+            if not target:
+                return "No specialist is configured, so there is no one to hand off to. Carry on."
+            return f"Handing this challenge to the specialist ({target}). Stop now; it takes over."
         return f"Unknown tool: {name}"
 
     async def run_until_done_or_gave_up(self) -> SolverResult:
@@ -473,8 +506,15 @@ class CodexSolver:
             await self.start()
         assert self._thread_id
 
+        # The operator may have paused, switched or ended the agent between turns.
+        if self.control and (stop := self.control.stop_reason()):
+            return self._result({"paused": PAUSED, "switch": SWITCH, "ended": ENDED}[stop])
+
         t0 = time.monotonic()
-        if self._bump_insights:
+        if self._handoff_brief:
+            prompt_text = self._handoff_brief
+            self._handoff_brief = None
+        elif self._bump_insights:
             prompt_text = (
                 "Your previous attempt did not find the flag. "
                 f"Insights from other agents:\n\n{self._bump_insights}\n\n"
@@ -485,21 +525,32 @@ class CodexSolver:
             prompt_text = "Solve this CTF challenge."
         else:
             prompt_text = "Continue solving. Try a different approach."
+        if self.control:
+            prompt_text = self.control.lead_in(prompt_text)
 
         try:
             self._turn_done.clear()
             self._structured_output = None
             self._turn_error = None
-            await self._rpc("turn/start", {
+            if self.control:
+                self.control.busy = True
+            resp = await self._rpc("turn/start", {
                 "threadId": self._thread_id,
                 "input": [{"type": "text", "text": prompt_text}],
                 "outputSchema": solver_output_json_schema(),
             })
+            self._turn_id = (resp.get("result", {}).get("turn", {}) or {}).get("id", "") or self._turn_id
 
             await self._turn_done.wait()
 
             duration = time.monotonic() - t0
             self.tracer.event("turn_complete", duration=round(duration, 1), steps=self._step_count)
+
+            # The operator acted during the turn, or the model asked to hand off.
+            if self.control and (stop := self.control.stop_reason()):
+                return self._result({"paused": PAUSED, "switch": SWITCH, "ended": ENDED}[stop])
+            if self.handoff_to and not (self._confirmed and self._flag):
+                return self._result(SWITCH)
 
             if self._turn_error:
                 err = self._turn_error.lower()
@@ -522,6 +573,8 @@ class CodexSolver:
             return self._result(GAVE_UP)
 
         except asyncio.CancelledError:
+            if self.control and (stop := self.control.stop_reason()):
+                return self._result({"paused": PAUSED, "switch": SWITCH, "ended": ENDED}[stop])
             return self._result(CANCELLED)
         except Exception as e:
             error_str = str(e)
@@ -531,14 +584,43 @@ class CodexSolver:
             if "quota" in error_str.lower() or "rate" in error_str.lower():
                 return self._result(QUOTA_ERROR)
             return self._result(ERROR)
+        finally:
+            if self.control:
+                self.control.busy = False
 
     def bump(self, insights: str) -> None:
         self._bump_insights = insights
         self.loop_detector.reset()
         self.tracer.event("bump", insights=insights[:500])
 
+    def hand_task(self, text: str) -> None:
+        """Set the first prompt for a model taking the challenge over (notes on the work so far)."""
+        self._handoff_brief = text
+
+    async def interrupt(self) -> None:
+        """Stop the running turn (turn/interrupt), so a pause, switch or end takes effect."""
+        if self._proc and self._thread_id and self._turn_id:
+            try:
+                await self._rpc("turn/interrupt", {"threadId": self._thread_id, "turnId": self._turn_id})
+            except Exception:
+                self._turn_done.set()
+
+    async def steer(self) -> None:
+        """Deliver the operator's waiting words into the running turn (turn/steer)."""
+        if not (self.control and self._thread_id and self._turn_id):
+            raise RuntimeError("cannot steer")
+        text = self.control.hear()
+        if not text:
+            return
+        await self._rpc("turn/steer", {
+            "threadId": self._thread_id, "expectedTurnId": self._turn_id,
+            "input": [{"type": "text", "text": text}],
+        })
+
     def _result(self, status: str) -> SolverResult:
-        self.tracer.event("finish", status=status, flag=self._flag, confirmed=self._confirmed, cost_usd=round(self._cost_usd, 4))
+        # PAUSED and SWITCH are between turns, not an end, so no `finish`.
+        if status not in (PAUSED, SWITCH):
+            self.tracer.event("finish", status=status, flag=self._flag, confirmed=self._confirmed, cost_usd=round(self._cost_usd, 4))
         return SolverResult(
             flag=self._flag, status=status,
             findings_summary=self._findings[:2000],

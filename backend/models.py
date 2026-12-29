@@ -17,30 +17,40 @@ from pydantic_ai.settings import ModelSettings
 if TYPE_CHECKING:
     from backend.config import Settings
 
-# Default model specs — claude-sdk and codex providers use the new solver backends
+# Default model specs. claude-sdk and codex providers use the new solver backends.
+# Claude and GPT race on the subscription plans; DeepSeek is the specialist that
+# steps in (on a refusal, or when the operator or a model hands a challenge to it),
+# so it is reached on demand, not run on every challenge.
 DEFAULT_MODELS: list[str] = [
-    "claude-sdk/claude-opus-4-6/medium",
-    "claude-sdk/claude-opus-4-6/max",
-    "codex/gpt-5.4",
-    "codex/gpt-5.4-mini",
-    "codex/gpt-5.3-codex",
+    "claude-sdk/claude-opus-5-6/medium",
+    "claude-sdk/claude-opus-5-6/max",
+    "codex/gpt-6.3-astra",
+    "codex/gpt-6-luna",
 ]
 
 # Context window sizes (tokens)
 CONTEXT_WINDOWS: dict[str, int] = {
     "us.anthropic.claude-opus-4-6-v1": 1_000_000,
     "claude-opus-4-6": 1_000_000,
+    "claude-opus-5-6": 1_000_000,
+    "claude-haiku-5-5": 1_000_000,
+    "gpt-6.3-astra": 1_000_000,
+    "gpt-6-luna": 400_000,
     "gpt-5.4": 1_000_000,
     "gpt-5.4-mini": 400_000,
     "gpt-5.3-codex": 1_000_000,
     "gpt-5.3-codex-spark": 128_000,
     "gemini-3-flash-preview": 1_000_000,
+    "deepseek-v4.1-flash-1214-uncensored": 1_000_000,
 }
 
 # Models that support vision
 VISION_MODELS: set[str] = {
     "us.anthropic.claude-opus-4-6-v1",
     "claude-opus-4-6",
+    "claude-opus-5-6",
+    "gpt-6.3-astra",
+    "gpt-6-luna",
     "gpt-5.4",
     "gpt-5.4-mini",
     "gemini-3-flash-preview",
@@ -150,7 +160,7 @@ def provider_from_spec(spec: str) -> str:
 def effort_from_spec(spec: str) -> str | None:
     """Extract effort level from a spec like 'claude-sdk/claude-opus-4-6/max'."""
     parts = spec.split("/")
-    if len(parts) >= 3 and parts[2] in ("low", "medium", "high", "max"):
+    if len(parts) >= 3 and parts[2] in ("low", "medium", "high", "xhigh", "max"):
         return parts[2]
     return None
 

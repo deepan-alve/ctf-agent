@@ -17,9 +17,13 @@ export function output(result) {
 const NOTE = {
   start: () => ["Started"],
   finding: (e) => ["Shared a note", e.text],
-  wait: (e) => ["Paused", `until ${timeSec(e.until)}`],
+  wait: (e) => ["Cooling down", `tries again ${timeSec(e.until)}`],
+  wait_operator: () => ["Paused, waiting for you"],
+  paused: () => ["You paused it"],
+  resumed: () => ["You set it going again"],
   bump: () => ["Went again, with notes from the other agents"],
-  handoff: (e) => ["Handed over", `to ${e.to}`],
+  handoff: (e) => ["Handed over", `to ${e.to}${e.reason ? ` (${e.reason})` : ""}`],
+  handoff_requested: (e) => ["Asked to hand off to the specialist", e.reason],
   refusal_detected: () => ["Refused a step"],
   loop_break: () => ["Stopped a loop", "it kept running the same command"],
   error: (e) => ["Error", e.error],
@@ -27,7 +31,10 @@ const NOTE = {
   finish: (e) => ({ flag_found: ["Finished with a flag"], gave_up: ["Out of ideas for now"], cancelled: ["Called off"], refusal: ["Ended on a refusal"], quota_error: ["Out of quota"], error: ["Ended with an error"] })[e.status],
 };
 
-const LOOKS = { start: "play", finding: "note", wait: "clock", bump: "play", handoff: "right", finish: "flags" };
+const LOOKS = { start: "play", finding: "note", wait: "clock", wait_operator: "pause", paused: "pause", resumed: "play", bump: "play", handoff: "right", handoff_requested: "right", finish: "flags" };
+
+/** Operator messages carry a hidden mark so a challenge can't forge them. Hide it in the UI. */
+const unmark = (text) => String(text || "").replace(/^\[operator [0-9a-f]{6}\]\s*/, "");
 
 /** Join each call with its result, and drop bookkeeping events. */
 export function readSteps(events) {
@@ -41,6 +48,8 @@ export function readSteps(events) {
       const call = out.findLast((x) => x.kind === "step" && x.n === e.step);
       if (call) { call.result = output(e.result || ""); call.took = e.ts - call.ts; }
     } else if (e.type === "model_response") { if (e.text?.trim()) out.push({ kind: "say", ts: e.ts, text: e.text.trim() }); }
+    else if (e.type === "thinking") { if (e.text?.trim()) out.push({ kind: "think", ts: e.ts, text: e.text.trim() }); }
+    else if (e.type === "said") out.push({ kind: "said", ts: e.ts, text: unmark(e.text) });
     else if (e.type === "submission") out.push({ kind: "flag", ts: e.ts, flag: e.flag, verdict: e.verdict });
     else if (NOTE[e.type]) { const note = NOTE[e.type](e); if (note) out.push({ kind: "note", ts: e.ts, title: note[0], text: note[1], icon: LOOKS[e.type] || "alert" }); }
   }
@@ -53,9 +62,11 @@ export function ran({ tool, args }) {
   return args.command ?? args.url ?? args.path ?? args.flag ?? args.message ?? args.text ?? JSON.stringify(args);
 }
 
-const RUNS_ON = { "claude-sdk": "Claude subscription", codex: "Codex subscription", deepseek: "DeepSeek API", bedrock: "Amazon Bedrock", azure: "Azure OpenAI", google: "Gemini API", zen: "OpenCode Zen" };
+export const RUNS_ON = { "claude-sdk": "Claude subscription", codex: "Codex subscription", deepseek: "DeepSeek API", bedrock: "Amazon Bedrock", azure: "Azure OpenAI", google: "Gemini API", zen: "OpenCode Zen" };
 const LONG = 600;
-function Step({ x }) {
+export function Step({ x }) {
+  if (x.kind === "said") return el.li({ class: "step said" }, el.time({ datetime: iso(x.ts) }, timeSec(x.ts)), el.div({ class: "bubble" }, el.span({ class: "from" }, "You"), el.p(null, x.text)));
+  if (x.kind === "think") return el.li({ class: "step think" }, el.span({ class: "n" }, h(Icon, { name: "misc", size: 14 })), el.time({ datetime: iso(x.ts) }, timeSec(x.ts)), el.details(null, el.summary(null, "Thinking"), el.p(null, x.text)));
   if (x.kind === "say") return el.li({ class: "step say" }, el.span({ class: "n" }, h(Icon, { name: "coordinator", size: 15 })), el.time({ datetime: iso(x.ts) }, timeSec(x.ts)), el.p(null, x.text));
   if (x.kind !== "step") {
     return el.li({ class: "step note", "data-v": x.verdict }, el.span({ class: "n" }, h(Icon, { name: x.kind === "flag" ? "flags" : x.icon, size: 15 })), el.time({ datetime: iso(x.ts) }, timeSec(x.ts)),
@@ -70,7 +81,7 @@ function Step({ x }) {
       x.took > 20 && el.span({ class: "quiet", style: { fontSize: "var(--t-s)" } }, `took ${span(x.took)}`)));
 }
 
-function useTrace(id, tick) {
+export function useTrace(id, tick) {
   const [t, set] = useState({ id: null, events: [], missing: false });
   const ref = useRef(t);
   useEffect(() => {

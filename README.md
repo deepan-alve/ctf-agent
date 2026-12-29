@@ -91,7 +91,7 @@ Open http://127.0.0.1:8008. Use `--port` for another port and `--logs` for anoth
 | Page | What it answers |
 |------|-----------------|
 | Overview | How much is solved, who is working, what they are doing now, tokens and cost |
-| Agents | One live view per agent: its commands, their output and what the model says. All runs has the table of every run |
+| Agents | Every agent, live. Open one for its **harness page**: watch the conversation (model text, tool calls and output, your messages), and control it — message it, pause or stop it, or switch its model. **New agent** starts a fresh solve on a challenge. |
 | Challenges | Who is on it, how the race went, the last commands, the notes they shared |
 | Flags | Every flag found, who found it, what the platform said, and what is still missing |
 | Writeups | How each solve was done |

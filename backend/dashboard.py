@@ -29,9 +29,11 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from backend import control as control_mod
 from backend.config import Settings
 from backend.dock import Dock
 from backend.fleet import Fleet
+from backend.launch import selectable_models, start_solve
 from backend.limits import Limits
 from backend.sites import Sites, default_path
 
@@ -72,9 +74,12 @@ def _allowed(request: Request) -> bool:
     return (origin is None or origin == f"http://{host}") and request.headers.get("content-type") == "application/json"
 
 
-def create_app(fleet: Fleet, sites: Sites, limits: Limits, dock: Any, demo: bool = False) -> FastAPI:
+def create_app(fleet: Fleet, sites: Sites, limits: Limits, dock: Any, demo: bool = False,
+               settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="CTF Agent", docs_url=None, redoc_url=None, openapi_url=None)
     solve = _solve_command()
+    # Controls act on real local processes, so they are off in the demo.
+    controllable = settings is not None and not demo
 
     @app.middleware("http")
     async def only_this_computer(request: Request, call_next):
@@ -142,6 +147,50 @@ def create_app(fleet: Fleet, sites: Sites, limits: Limits, dock: Any, demo: bool
         if trace is None:
             raise HTTPException(404, "No such agent")
         return JSONResponse(trace, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/models")
+    def api_models() -> Response:
+        return JSONResponse({"models": selectable_models(settings) if settings else [], "controllable": controllable})
+
+    @app.post("/api/agents/{agent_id}/control")
+    async def api_control(agent_id: str, request: Request) -> Response:
+        """Talk to or steer one running agent: say, pause, resume, end, model."""
+        if not controllable:
+            return JSONResponse({"ok": False, "error": "The demo's agents are not real, so controls are off."})
+        body = await _body(request)
+        do = str(body.get("do") or "")
+        if do not in ("say", "pause", "resume", "end", "model"):
+            raise HTTPException(400, "Unknown control")
+        proc = fleet.control_proc(agent_id)
+        if not proc:
+            raise HTTPException(404, "No such agent")
+        extra = {k: body[k] for k in ("text", "model") if k in body}
+        result = await control_mod.ask(proc, agent_id, do, **extra)
+        return JSONResponse(result)
+
+    @app.post("/api/start")
+    async def api_start(request: Request) -> Response:
+        """Start a new agent on a challenge (the 'New agent' button)."""
+        if not controllable:
+            return JSONResponse({"started": False, "error": "The demo cannot start a real solve."})
+        body = await _body(request)
+        folder = str(body.get("folder") or "")
+        if not folder:
+            return JSONResponse({"started": False, "error": "Pick a challenge."})
+        models = [m for m in (body.get("models") or []) if isinstance(m, str)] or None
+        if models is None:
+            from backend.models import DEFAULT_MODELS
+            models = list(DEFAULT_MODELS)
+        result = await run_in_threadpool(
+            start_solve,
+            challenge_dir=folder,
+            logs_dir=str(fleet.logs),
+            models=models,
+            no_submit=bool(body.get("no_submit")),
+            site=str(body.get("site") or ""),
+            first_message=str(body.get("say") or ""),
+        )
+        return JSONResponse(result)
 
     @app.get("/api/writeups")
     def api_writeups() -> Response:
@@ -241,9 +290,10 @@ def _v1_run(a: dict[str, Any], flags: list[dict[str, Any]]) -> dict[str, Any]:
 
 def live_app(logs: Path) -> FastAPI:
     """The dashboard over this folder's own files."""
+    settings = Settings()
     sites = Sites(default_path(), Path("challenges"))
     fleet = Fleet(logs, Path("challenges"), Path("writeups"), sites.solved)
-    return create_app(fleet, sites, Limits(logs), Dock(Settings()))
+    return create_app(fleet, sites, Limits(logs), Dock(settings), settings=settings)
 
 
 @click.command()

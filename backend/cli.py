@@ -37,6 +37,7 @@ def _setup_logging(verbose: bool = False) -> None:
 @click.option("--challenge", default=None, help="Solve a single challenge directory")
 @click.option("--challenges-dir", default=None, help="Directory for challenge files (default: challenges, or challenges/<site>)")
 @click.option("--no-submit", is_flag=True, help="Dry run — don't submit flags")
+@click.option("--say", "say", default="", help="An operator message delivered to every solver at the start")
 @click.option("--platform", default=None, type=click.Choice(["ctfd", "htb", "web", "local"]), help="Submission platform (default: ctfd)")
 @click.option("--coordinator-model", default=None, help="Model for coordinator (default: claude-opus-4-6)")
 @click.option("--coordinator", default="claude", type=click.Choice(["claude", "codex"]), help="Coordinator backend")
@@ -52,6 +53,7 @@ def main(
     challenge: str | None,
     challenges_dir: str | None,
     no_submit: bool,
+    say: str,
     platform: str | None,
     coordinator_model: str | None,
     coordinator: str,
@@ -93,7 +95,7 @@ def main(
     console.print()
 
     if challenge:
-        asyncio.run(_run_single(settings, challenge, model_specs, no_submit, max_challenges))
+        asyncio.run(_run_single(settings, challenge, model_specs, no_submit, max_challenges, first_message=say))
     else:
         asyncio.run(_run_coordinator(settings, model_specs, challenges_dir, no_submit, coordinator_model, coordinator, max_challenges, msg_port))
 
@@ -104,6 +106,7 @@ async def _run_single(
     model_specs: list[str],
     no_submit: bool,
     max_challenges: int,
+    first_message: str = "",
 ) -> None:
     """Run a single challenge with a swarm."""
     from backend.agents.swarm import ChallengeSwarm
@@ -141,6 +144,7 @@ async def _run_single(
         settings=settings,
         model_specs=model_specs,
         no_submit=no_submit,
+        first_message=first_message,
     )
 
     try:

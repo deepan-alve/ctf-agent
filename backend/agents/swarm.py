@@ -7,21 +7,28 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from backend import control as control_mod
+from backend import handoff
 from backend.agents.solver import Solver
+from backend.control import Control
 from backend.cost_tracker import CostTracker
 from backend.ctfd import CTFdClient
 from backend.message_bus import ChallengeMessageBus
-from backend.models import DEFAULT_MODELS, provider_from_spec
+from backend.models import DEFAULT_MODELS, model_id_from_spec, provider_from_spec
 from backend.prompts import ChallengeMeta
 from backend.solver_base import (
     CANCELLED,
+    ENDED,
     ERROR,
     FLAG_FOUND,
     GAVE_UP,
+    PAUSED,
     QUOTA_ERROR,
     REFUSAL,
+    SWITCH,
     SolverProtocol,
     SolverResult,
 )
@@ -56,10 +63,12 @@ class ChallengeSwarm:
     settings: Settings
     model_specs: list[str] = field(default_factory=lambda: list(DEFAULT_MODELS))
     no_submit: bool = False
+    first_message: str = ""  # an operator message delivered to every solver at the start
     coordinator_inbox: asyncio.Queue | None = None
 
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     solvers: dict[str, SolverProtocol] = field(default_factory=dict)
+    controls: dict[str, Control] = field(default_factory=dict)
     findings: dict[str, str] = field(default_factory=dict)
     winner: SolverResult | None = None
     confirmed_flag: str | None = None
@@ -70,12 +79,14 @@ class ChallengeSwarm:
     message_bus: ChallengeMessageBus = field(default_factory=ChallengeMessageBus)
     swarm_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
-    def _create_solver(self, model_spec: str):
+    def _create_solver(self, model_spec: str, sandbox=None):
         """Create the right solver type based on provider.
 
         - claude-sdk/* → ClaudeSolver (Claude Agent SDK, subscription-first)
         - codex/* → CodexSolver (Codex App Server, subscription-first)
-        - bedrock/*, azure/*, zen/*, google/* → Pydantic AI Solver (API)
+        - bedrock/*, azure/*, zen/*, google/*, deepseek/* → Pydantic AI Solver (API)
+
+        Pass `sandbox` to keep the same container when a model takes over mid-challenge.
         """
         provider = provider_from_spec(model_spec)
 
@@ -96,6 +107,7 @@ class ChallengeSwarm:
                 submit_fn=_submit_fn,
                 message_bus=self.message_bus,
                 notify_coordinator=_notify,
+                sandbox=sandbox,
             )
 
         if provider == "codex":
@@ -112,9 +124,11 @@ class ChallengeSwarm:
                 submit_fn=_submit_fn,
                 message_bus=self.message_bus,
                 notify_coordinator=_notify,
+                sandbox=sandbox,
             )
 
-        return self._create_pydantic_solver(model_spec)
+        return self._create_pydantic_solver(model_spec, sandbox=sandbox,
+                                            owns_sandbox=True if sandbox is not None else None)
 
     def _make_notify_fn(self, model_spec: str):
         """Create a callback that pushes solver messages to the coordinator inbox."""
@@ -194,9 +208,53 @@ class ChallengeSwarm:
                 self._last_submit_time[model_spec] = time.monotonic()
             return display, is_confirmed
 
+    def _can_run(self, spec: str) -> str:
+        """Why `spec` cannot be a model here, or '' when it can. Used by the model switch."""
+        provider = provider_from_spec(spec)
+        known = ("claude-sdk", "codex", "deepseek", "bedrock", "azure", "zen", "google")
+        if provider not in known:
+            return f"Unknown model: {spec}"
+        if provider == "deepseek" and not getattr(self.settings, "deepseek_api_key", ""):
+            return "DeepSeek has no API key in .env, so it cannot be used."
+        return ""
+
+    async def _hand_over(self, old, model_spec: str, target: str, why: str):
+        """Give the challenge to another model on the same container, with notes on the work so far.
+
+        The operator picks the model (why='operator'), a model asks for a teammate
+        (why='model'), or it follows a refusal or quota wall. The person's control line
+        moves to the new solver, so they keep steering the same job.
+        """
+        control = getattr(old, "control", None)
+        old_trace, old_spec = old.tracer.path, getattr(old, "model_spec", model_spec)
+        old.tracer.event("handoff", to=target, reason=why)
+        existing_sandbox = old.sandbox
+        old.sandbox = None  # keep the container alive for the next model
+        await old.stop()
+
+        new = self._create_solver(target, sandbox=existing_sandbox)
+        if hasattr(new, "hand_task"):
+            new.hand_task(handoff.brief(old_trace, same_container=True))
+        self.solvers[model_spec] = new
+        if control:
+            control.switch_to = ""
+            control.attach(new)
+        self.controls[model_spec] = getattr(new, "control", None)
+        new.tracer.event("swarm", id=self.swarm_id, takes_over=old_spec, reason=why,
+                         continues=Path(old_trace).stem)
+        await new.start()
+        logger.info(f"[{self.meta.name}] {old_spec} handed to {target} ({why})")
+        return new
+
     async def _run_solver(self, model_spec: str) -> SolverResult | None:
+        await control_mod.open_line()
         solver = self._create_solver(model_spec)
         self.solvers[model_spec] = solver
+        control = Control(can_run=self._can_run)
+        control.attach(solver)
+        self.controls[model_spec] = control
+        if self.first_message:
+            control.say(self.first_message)
         solver.tracer.event("swarm", id=self.swarm_id)
 
         try:
@@ -209,10 +267,14 @@ class ChallengeSwarm:
         finally:
             # A handoff swaps the solver. If the task is cancelled after that, `solver`
             # is still the old one, and the replacement would keep its container.
-            await self.solvers.get(model_spec, solver).stop()
+            final = self.solvers.get(model_spec, solver)
+            ctrl = getattr(final, "control", None)
+            if ctrl:
+                ctrl.detach()
+            await final.stop()
 
     async def _run_solver_loop(self, solver, model_spec: str) -> tuple[SolverResult, SolverProtocol]:
-        """Inner loop: start → run → bump → run → ..."""
+        """Inner loop: start → run → bump/pause/switch → run → ..."""
         bump_count = 0
         consecutive_errors = 0
         result = SolverResult(
@@ -220,8 +282,23 @@ class ChallengeSwarm:
             step_count=0, cost_usd=0.0, log_path="",
         )
         await solver.start()
+        fallback_spec = getattr(self.settings, "refusal_fallback_spec", "") or ""
 
         while not self.cancel_event.is_set():
+            control = getattr(solver, "control", None)
+            # The operator may have paused, switched or ended the agent between turns.
+            if control:
+                reason = control.stop_reason()
+                if reason == "ended":
+                    break
+                if reason == "switch":
+                    solver = await self._hand_over(solver, model_spec, control.switch_to, "operator")
+                    continue
+                if reason == "paused":
+                    solver.tracer.event("wait_operator")
+                    await control.sleep(self.cancel_event)
+                    continue
+
             result = await solver.run_until_done_or_gave_up()
 
             # Only broadcast useful findings — skip errors and broken solvers
@@ -254,55 +331,40 @@ class ChallengeSwarm:
                 )
                 return result, solver
 
-            if result.status == CANCELLED:
+            if result.status in (CANCELLED, ENDED):
                 break
 
-            # Refusal: hand the context off to the uncensored fallback on the
-            # same container, so the step the model declined still gets done.
+            # The operator paused this agent during the turn: wait for them.
+            if result.status == PAUSED:
+                if control:
+                    await control.sleep(self.cancel_event)
+                continue
+
+            # Switch model: the operator picked one, or the model asked for a teammate
+            # (a step it will not do goes to the uncensored specialist). Same container.
+            if result.status == SWITCH:
+                target = (control.switch_to if control else "") or getattr(solver, "handoff_to", "") or fallback_spec
+                if target and not self._can_run(target):
+                    solver = await self._hand_over(solver, model_spec, target,
+                                                   "operator" if control and control.switch_to else "model")
+                    continue
+                result.status = GAVE_UP  # nowhere to hand to, carry on
+
+            # Refusal: hand the context to the uncensored fallback on the same
+            # container, so the step the model declined still gets done.
             if result.status == REFUSAL:
-                fallback_spec = getattr(self.settings, "refusal_fallback_spec", "") or None
-                if fallback_spec:
-                    logger.warning(
-                        f"[{self.meta.name}/{model_spec}] Refusal — handing off to {fallback_spec}"
-                    )
-                    solver.tracer.event("handoff", to=fallback_spec, reason="refusal")
-                    existing_sandbox = solver.sandbox
-                    solver.sandbox = None  # type: ignore[assignment]  # keep container alive
-                    await solver.stop()
-                    fb = self._create_pydantic_solver(
-                        fallback_spec, sandbox=existing_sandbox, owns_sandbox=True
-                    )
-                    fb.bump(
-                        "The previous model refused to continue this authorized CTF task. "
-                        f"Progress so far:\n{result.findings_summary}\n\nContinue and finish it."
-                    )
-                    self.solvers[model_spec] = fb
-                    fb.tracer.event("swarm", id=self.swarm_id, takes_over=model_spec)
-                    await fb.start()
-                    solver = fb
+                if fallback_spec and not self._can_run(fallback_spec):
+                    solver = await self._hand_over(solver, model_spec, fallback_spec, "refusal")
                     continue
-                # No fallback configured — treat as an ordinary give-up (bump).
-                result.status = GAVE_UP
+                result.status = GAVE_UP  # no fallback configured, bump instead
 
-            # Quota exhaustion: fall back to API-backed Pydantic AI solver
+            # Quota exhaustion: fall back to the API-backed equivalent.
             if result.status == QUOTA_ERROR:
-                fallback_spec = _quota_fallback_spec(model_spec)
-                if fallback_spec:
-                    logger.warning(
-                        f"[{self.meta.name}/{model_spec}] Quota exhausted — falling back to {fallback_spec}"
-                    )
-                    solver.tracer.event("handoff", to=fallback_spec, reason="quota")
-                    existing_sandbox = solver.sandbox
-                    # Detach sandbox from old solver so stop() doesn't destroy it
-                    solver.sandbox = None  # type: ignore[assignment]
-                    await solver.stop()
-                    solver = self._create_pydantic_solver(fallback_spec, sandbox=existing_sandbox, owns_sandbox=True)
-                    self.solvers[model_spec] = solver
-                    solver.tracer.event("swarm", id=self.swarm_id, takes_over=model_spec)
-                    await solver.start()
+                quota_spec = _quota_fallback_spec(model_spec)
+                if quota_spec:
+                    solver = await self._hand_over(solver, model_spec, quota_spec, "quota")
                     continue
-                # No fallback available, treat as error
-                break
+                break  # no fallback available, treat as error
 
             if result.status in (GAVE_UP, ERROR):
                 if result.step_count == 0 and result.cost_usd == 0:
@@ -323,14 +385,22 @@ class ChallengeSwarm:
                     consecutive_errors = 0
 
                 bump_count += 1
-                # Cooldown between bumps — check cancellation during wait
+                # Cooldown between bumps. The operator can cut it short ("go now"),
+                # or pause, switch or message the agent during it.
                 cooldown = min(bump_count * 30, 300)
                 solver.tracer.event("wait", until=time.time() + cooldown, tries=bump_count)
-                try:
-                    await asyncio.wait_for(self.cancel_event.wait(), timeout=cooldown)
-                    break  # cancelled during cooldown
-                except TimeoutError:
-                    pass  # cooldown elapsed, proceed with bump
+                if control:
+                    await control.sleep(self.cancel_event, cooldown)
+                    if self.cancel_event.is_set():
+                        break
+                    if control.stop_reason():
+                        continue  # handled at the top of the loop
+                else:
+                    try:
+                        await asyncio.wait_for(self.cancel_event.wait(), timeout=cooldown)
+                        break  # cancelled during cooldown
+                    except TimeoutError:
+                        pass  # cooldown elapsed, proceed with bump
                 insights = self._gather_sibling_insights(model_spec)
                 solver.bump(insights)
                 logger.info(

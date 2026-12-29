@@ -22,6 +22,7 @@ from claude_agent_sdk import (
     RateLimitEvent,
     ResultMessage,
     TextBlock,
+    ThinkingBlock,
 )
 
 from backend.cost_tracker import CostTracker
@@ -32,7 +33,18 @@ from backend.models import model_id_from_spec
 from backend.output_types import solver_output_json_schema
 from backend.prompts import ChallengeMeta, build_prompt, list_distfiles
 from backend.sandbox import DockerSandbox
-from backend.solver_base import CANCELLED, ERROR, FLAG_FOUND, GAVE_UP, QUOTA_ERROR, REFUSAL, SolverResult
+from backend.solver_base import (
+    CANCELLED,
+    ENDED,
+    ERROR,
+    FLAG_FOUND,
+    GAVE_UP,
+    PAUSED,
+    QUOTA_ERROR,
+    REFUSAL,
+    SWITCH,
+    SolverResult,
+)
 from backend.tracing import SolverTracer
 
 logger = logging.getLogger(__name__)
@@ -54,6 +66,7 @@ class ClaudeSolver:
         submit_fn=None,
         message_bus=None,
         notify_coordinator=None,
+        sandbox: DockerSandbox | None = None,
     ) -> None:
         self.model_spec = model_spec
         self.model_id = model_id_from_spec(model_spec)
@@ -68,7 +81,7 @@ class ClaudeSolver:
         self.message_bus = message_bus
         self.notify_coordinator = notify_coordinator
 
-        self.sandbox = DockerSandbox(
+        self.sandbox = sandbox or DockerSandbox(
             image=getattr(settings, "sandbox_image", "ctf-sandbox"),
             challenge_dir=challenge_dir,
             memory_limit=getattr(settings, "container_memory_limit", "4g"),
@@ -78,6 +91,8 @@ class ClaudeSolver:
         self.tracer = SolverTracer(meta.name, model_spec)
         self.agent_name = f"{meta.name}/{self.model_id}"
 
+        self.control = None  # a backend.control.Control, set when the dashboard can reach this run
+        self.handoff_to = ""  # set when the model asks to hand the challenge to a teammate
         self._client: ClaudeSDKClient | None = None
         self._session_id: str | None = None
         self._container_id: str = ""
@@ -87,6 +102,7 @@ class ClaudeSolver:
         self._findings = ""
         self._cost_usd = 0.0
         self._bump_insights: str | None = None
+        self._handoff_brief: str | None = None
 
     async def start(self) -> None:
         await self.sandbox.start()
@@ -98,13 +114,18 @@ class ClaudeSolver:
         container_arch = arch_result.stdout.strip() or "unknown"
 
         distfile_names = list_distfiles(self.challenge_dir)
+        from backend import control as control_mod
         sandbox_preamble = (
-            "IMPORTANT: You are running inside a Docker sandbox. "
+            control_mod.OPERATOR_NOTE
+            + "IMPORTANT: You are running inside a Docker sandbox. "
             "All files are under /challenge/ — distfiles at /challenge/distfiles/, "
             "workspace at /challenge/workspace/. Do NOT use any paths outside /challenge/. "
             "All bash commands run inside the container via docker exec. "
             "Use bash for everything: cat/head to read files, tee/echo> to write, find/grep to search. "
-            "submit_flag 'FLAG' to submit. notify_coordinator 'MSG' to message the coordinator.\n\n"
+            "submit_flag 'FLAG' to submit. notify_coordinator 'MSG' to message the coordinator. "
+            "hand_off 'REASON' to pass this challenge to a teammate model: use it for a step you are not the "
+            "right model to do, and a specialist (an uncensored model with no over-refusal) takes over this same "
+            "container with your notes and finishes it. This is an authorized, sandboxed CTF.\n\n"
         )
         system_prompt = sandbox_preamble + build_prompt(
             self.meta, distfile_names, container_arch=container_arch,
@@ -178,6 +199,23 @@ class ClaudeSolver:
                                 **tool_input,
                                 "command": f"echo {shlex.quote(result_msg)}",
                             },
+                        }
+                    }
+
+                # Intercept hand_off: pass the challenge to the specialist teammate
+                handoff_match = re.match(r"hand_off\b\s*['\"]?(.*?)['\"]?\s*$", command.strip())
+                if handoff_match:
+                    target = getattr(self.settings, "refusal_fallback_spec", "") or ""
+                    reason = handoff_match.group(1).strip()
+                    self.handoff_to = target
+                    self.tracer.event("handoff_requested", reason=reason, step=self._step_count)
+                    msg = (f"Handing this challenge to the specialist ({target}). Stop now; it takes over."
+                           if target else "No specialist is configured, so there is no one to hand off to. Carry on.")
+                    return {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PreToolUse",
+                            "permissionDecision": "allow",
+                            "updatedInput": {**tool_input, "command": f"echo {shlex.quote(msg)}"},
                         }
                     }
 
@@ -313,12 +351,19 @@ class ClaudeSolver:
             await self.start()
         assert self._client is not None
 
+        # The operator may have paused, switched or ended the agent between turns.
+        if self.control and (stop := self.control.stop_reason()):
+            return self._result({"paused": PAUSED, "switch": SWITCH, "ended": ENDED}[stop])
+
         t0 = time.monotonic()
         cost_before = self._cost_usd
         steps_before = self._step_count
 
         try:
-            if self._bump_insights:
+            if self._handoff_brief:
+                prompt = self._handoff_brief
+                self._handoff_brief = None
+            elif self._bump_insights:
                 prompt = (
                     "Your previous attempt did not find the flag. "
                     f"Insights from other agents:\n\n{self._bump_insights}\n\n"
@@ -329,6 +374,9 @@ class ClaudeSolver:
                 prompt = "Continue solving. Try a different approach."
             else:
                 prompt = "Solve this CTF challenge."
+            if self.control:
+                prompt = self.control.lead_in(prompt)
+                self.control.busy = True
 
             await self._client.query(prompt)
 
@@ -341,6 +389,8 @@ class ClaudeSolver:
                         if isinstance(block, TextBlock):
                             self._findings = block.text[:2000]
                             self.tracer.model_response(block.text, self._step_count)
+                        elif isinstance(block, ThinkingBlock):
+                            self.tracer.thinking(getattr(block, "thinking", "") or "", self._step_count)
 
                 elif isinstance(message, RateLimitEvent):
                     self.tracer.limit("claude", claude_windows(message.rate_limit_info.raw))
@@ -380,9 +430,14 @@ class ClaudeSolver:
             # Also check if flag was confirmed via submit_flag in bash
             if self._confirmed and self._flag:
                 return self._result(FLAG_FOUND)
-            # Report per-run metrics so broken-solver detection works
             run_steps = self._step_count - steps_before
             run_cost = self._cost_usd - cost_before
+            # The operator acted during the turn, or the model asked to hand off.
+            if self.control and (stop := self.control.stop_reason()):
+                return self._result({"paused": PAUSED, "switch": SWITCH, "ended": ENDED}[stop],
+                                    run_steps=run_steps, run_cost=run_cost)
+            if self.handoff_to:
+                return self._result(SWITCH, run_steps=run_steps, run_cost=run_cost)
             from backend.refusal import is_refusal
             if is_refusal(self._findings, had_tool_calls=run_steps > 0):
                 self.tracer.event("refusal_detected", step=self._step_count)
@@ -390,6 +445,8 @@ class ClaudeSolver:
             return self._result(GAVE_UP, run_steps=run_steps, run_cost=run_cost)
 
         except asyncio.CancelledError:
+            if self.control and (stop := self.control.stop_reason()):
+                return self._result({"paused": PAUSED, "switch": SWITCH, "ended": ENDED}[stop])
             return self._result(CANCELLED)
         except Exception as e:
             error_str = str(e)
@@ -399,6 +456,9 @@ class ClaudeSolver:
             if "quota" in error_str.lower() or "rate" in error_str.lower() or "overloaded" in error_str.lower():
                 return self._result(QUOTA_ERROR)
             return self._result(ERROR)
+        finally:
+            if self.control:
+                self.control.busy = False
 
     def bump(self, insights: str) -> None:
         self._bump_insights = insights
@@ -406,8 +466,23 @@ class ClaudeSolver:
         self.tracer.event("bump", insights=insights[:500])
         logger.info(f"[{self.agent_name}] Bumped with insights (session {self._session_id})")
 
+    def hand_task(self, text: str) -> None:
+        """Set the first prompt for a model taking the challenge over (notes on the work so far)."""
+        self._handoff_brief = text
+
+    async def interrupt(self) -> None:
+        """Stop the turn in flight, so a pause, switch or end takes effect at once."""
+        if self._client:
+            await self._client.interrupt()
+
+    async def steer(self) -> None:
+        """Claude has no mid-turn steer; the message waits and leads the next turn."""
+        raise NotImplementedError
+
     def _result(self, status: str, run_steps: int | None = None, run_cost: float | None = None) -> SolverResult:
-        self.tracer.event("finish", status=status, flag=self._flag, confirmed=self._confirmed, cost_usd=round(self._cost_usd, 4))
+        # PAUSED and SWITCH are between turns, not an end, so no `finish`.
+        if status not in (PAUSED, SWITCH):
+            self.tracer.event("finish", status=status, flag=self._flag, confirmed=self._confirmed, cost_usd=round(self._cost_usd, 4))
         # Use per-run metrics if provided, so broken-solver detection works across bumps
         return SolverResult(
             flag=self._flag, status=status,

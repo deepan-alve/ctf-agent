@@ -7,7 +7,7 @@ import { Agents } from "./pages/agents.js";
 import { Challenges } from "./pages/challenges.js";
 import { Flags } from "./pages/flags.js";
 import { Overview } from "./pages/overview.js";
-import { Run } from "./pages/run.js";
+import { Harness } from "./pages/harness.js";
 import { Sites } from "./pages/sites.js";
 import { Health, System } from "./pages/system.js";
 import { Writeups } from "./pages/writeups.js";
@@ -20,7 +20,7 @@ function page(s, section, name, query) {
   switch (section) {
     case "": return h(Overview, { s });
     case "challenges": return h(Challenges, { s, name });
-    case "agents": return name ? h(Run, { key: name, s, id: name }) : h(Agents, { s, query });
+    case "agents": return name ? h(Harness, { key: name, s, id: name }) : h(Agents, { s, query });
     case "flags": return h(Flags, { s, query });
     case "writeups": return h(Writeups, { s, name });
     case "sites": return h(Sites, { s, name });

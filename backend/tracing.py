@@ -23,6 +23,35 @@ SCHEMA = 2
 COORDINATOR_LOG = "coordinator.jsonl"
 BOARD_FILE = "board.json"
 
+# How much of each kind of text a trace keeps. Enough to follow the work on the
+# harness page, not so much that one tool result floods the file.
+ARGS_LIMIT = 6000
+RESULT_LIMIT = 6000
+MODEL_TEXT_LIMIT = 8000
+THINKING_LIMIT = 8000
+
+
+def plain_result(result: Any) -> str:
+    """A tool result as plain text.
+
+    The Claude SDK solver once stored each Bash result as the printed form of a
+    Python dict ({'stdout': ...}). Pull the output back out of those, and leave a
+    plain string as it is, so old and new traces read the same.
+    """
+    if not isinstance(result, str):
+        return str(result or "")
+    text = result.strip()
+    if text.startswith("{") and ("'stdout'" in text or '"stdout"' in text):
+        try:
+            import ast
+            data = ast.literal_eval(text)
+            if isinstance(data, dict):
+                out = "\n".join(str(data.get(k, "")) for k in ("stdout", "stderr") if data.get(k))
+                return out or text
+        except (ValueError, SyntaxError):
+            pass
+    return result
+
 
 def _sanitize(s: str) -> str:
     return s.replace("/", "_").replace(" ", "_")
@@ -137,10 +166,15 @@ class SolverTracer:
 
     def tool_call(self, tool_name: str, args: dict | str, step: int) -> None:
         args_str = args if isinstance(args, str) else json.dumps(args)
-        self._write({"type": "tool_call", "tool": tool_name, "args": args_str[:2000], "step": step})
+        self._write({"type": "tool_call", "tool": tool_name, "args": args_str[:ARGS_LIMIT], "step": step})
 
     def tool_result(self, tool_name: str, result: str, step: int) -> None:
-        self._write({"type": "tool_result", "tool": tool_name, "result": result[:2000], "step": step})
+        self._write({"type": "tool_result", "tool": tool_name, "result": result[:RESULT_LIMIT], "step": step})
+
+    def thinking(self, text: str, step: int) -> None:
+        """A model's reasoning, kept apart from what it says, so the page can fold it away."""
+        if text.strip():
+            self._write({"type": "thinking", "text": text[:THINKING_LIMIT], "step": step})
 
     def submission(self, flag: str, display: str, step: int) -> None:
         """Record a flag the solver tried to submit, and what came back."""
@@ -148,7 +182,7 @@ class SolverTracer:
                       "display": display[:500], "step": step})
 
     def model_response(self, text: str, step: int, input_tokens: int = 0, output_tokens: int = 0) -> None:
-        self._write({"type": "model_response", "text": text[:1000], "step": step,
+        self._write({"type": "model_response", "text": text[:MODEL_TEXT_LIMIT], "step": step,
                       "input_tokens": input_tokens, "output_tokens": output_tokens})
 
     def usage(self, input_tokens: int, output_tokens: int, cache_read: int, cost_usd: float) -> None:

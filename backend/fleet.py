@@ -40,7 +40,7 @@ LIVE_STEPS = 6     # what one tile of the live view can show
 LIVE_ENDED = 12    # runs shown there when nobody is working
 LIVE_TEXT = 900
 
-ACTIVE = ("starting", "working", "waiting")
+ACTIVE = ("starting", "working", "waiting", "paused")
 
 # When one agent tries the same flag twice, the more telling verdict is kept.
 VERDICT_RANK = ("accepted", "rejected", "unverified", "dry_run", "late", "duplicate", "held", "error")
@@ -197,6 +197,7 @@ def _status(events: list[dict[str, Any]], proc: str, last_ts: float, now: float)
     handed = False
     started = False
     resumed = True
+    paused = False
     for e in events:
         kind = e.get("type")
         if kind == "start":
@@ -205,8 +206,10 @@ def _status(events: list[dict[str, Any]], proc: str, last_ts: float, now: float)
             outcome, resumed = str(e.get("status", "")), False
         elif kind == "handoff":
             handed = True
-        elif kind in ("bump", "tool_call"):
-            resumed = True
+        elif kind == "paused":
+            paused = True
+        elif kind in ("bump", "tool_call", "resumed", "heard"):
+            resumed, paused = True, False
         elif kind == "stop":
             ended = True
 
@@ -223,6 +226,8 @@ def _status(events: list[dict[str, Any]], proc: str, last_ts: float, now: float)
         return "lost"
     if not started:
         return "starting"
+    if paused:
+        return "paused"
     return "working" if resumed else "waiting"
 
 
@@ -297,6 +302,9 @@ def read_agent(agent_id: str, events: list[dict[str, Any]], now: float) -> dict[
         "provider": provider_from_spec(spec) if "/" in spec else "",
         "brand": brand_of(spec),
         "takes_over": str(swarm.get("takes_over") or ""),
+        "continues": str(swarm.get("continues") or "") or None,
+        "proc": str(head.get("proc", "")),
+        "can_control": status in ACTIVE and bool(head.get("proc")) and process_alive(str(head.get("proc", ""))),
         "status": status,
         "started": first_ts,
         "ended": None if active else last_ts,
@@ -659,6 +667,14 @@ class Fleet:
         if tail is None:
             return None
         return {"id": agent_id, "total": len(tail.events), "events": tail.events[max(0, after):]}
+
+    def control_proc(self, agent_id: str) -> str:
+        """The process stamp that runs this agent, so the dashboard can reach its control line."""
+        tail = self._refresh().get(agent_id)
+        if tail is None:
+            return ""
+        head = next((e for e in tail.events if e.get("type") == "open"), {})
+        return str(head.get("proc", ""))
 
     # -- writeups
 

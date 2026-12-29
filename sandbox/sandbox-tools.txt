@@ -7,6 +7,21 @@ nc (netcat)        TCP/UDP connections. nc host port <<'EOF' for heredoc session
 curl               HTTP client. -s silent, -k skip TLS, -d data, -H header.
 wget               HTTP download. wget -O file url.
 nmap               Port scanner. nmap -sV host, nmap -p- host.
+socat / ncat       Relays, TLS and listeners. socat - OPENSSL:host:443,verify=0
+tshark             Packet analysis. tshark -r f.pcap -q -z conv,tcp ; -Y http ; --export-objects http,out/
+tcpdump            Quick packet view. tcpdump -nn -r f.pcap | head
+
+== WEB ==
+sqlmap             SQL injection. sqlmap -u 'http://host/?id=1' --batch --dbs
+ffuf / gobuster    Find paths and params. ffuf -u http://host/FUZZ -w /usr/share/wordlists/common.txt
+hydra              Login guessing. hydra -l admin -P words.txt host http-post-form ...
+flask-unsign       Flask cookies. flask-unsign --decode --cookie C ; --unsign --wordlist W
+php / node / npm   Run PHP and JavaScript.
+mysql psql redis-cli   Database clients.
+
+== WORDLISTS (/usr/share/wordlists) ==
+rockyou.txt        14 million passwords.
+common.txt raft-medium-directories.txt raft-medium-files.txt   Web paths.
 
 == BINARY ANALYSIS ==
 file               Identify file type. file binary
@@ -22,7 +37,18 @@ nm                 Symbol listing. nm binary.
 gdb                GNU debugger. gdb binary, then run, break, info, x/...
 ltrace             Library call tracer. ltrace ./binary
 strace             System call tracer. strace ./binary
+gdbserver, gdb-multiarch   Remote and foreign-architecture debugging.
 radare2            Reverse engineering. r2 binary, then aaa; pdf @main; afl
+ghidra             Best decompiler here. From Python: import pyghidra; pyghidra.open_program('bin')
+                   From the shell: analyzeHeadless /tmp proj -import bin -postScript X.java
+jadx / apktool     Android and Java. jadx -d out app.apk ; apktool d app.apk
+pycdc / uncompyle6 / decompyle3   Python bytecode. pycdc file.pyc
+upx                Unpack. upx -d binary
+qemu-<arch>-static Run ARM, MIPS and other binaries. qemu-arm-static -L sysroot ./bin
+one_gadget         One-shot shells in libc. one_gadget libc.so.6
+patchelf           Use the given libc. patchelf --set-interpreter ./ld.so --set-rpath . ./chall
+seccomp-tools      Dump seccomp rules. seccomp-tools dump ./chall
+ropper             Gadget finder. ropper --file bin --search 'pop rdi'
 
 == STEGANOGRAPHY ==
 steghide           Embed/extract in JPEG/BMP/WAV. steghide extract -sf file.jpg
@@ -30,6 +56,13 @@ stegseek           Brute-force steghide passwords. stegseek file.jpg wordlist.tx
 zsteg              PNG/BMP steg detector. zsteg file.png (tries LSB, bit planes, etc.)
 exiftool           EXIF/metadata reader. exiftool file.jpg
 pngcheck           PNG structure checker. pngcheck -v file.png
+outguess           JPEG stego. outguess -r file.jpg out.txt
+zbarimg            QR and barcodes. zbarimg file.png
+multimon-ng        DTMF, morse, POCSAG in audio.
+
+== DOCUMENTS ==
+pdftotext pdfimages qpdf   PDF. qpdf --qdf --object-streams=disable in.pdf out.pdf
+olevba             Office macros. olevba file.docm
 
 == IMAGE / MEDIA ==
 identify           ImageMagick: identify file properties. identify image.png
@@ -58,6 +91,9 @@ RsaCtfTool         Automated RSA attacks. RsaCtfTool -n N -e E --attack all
 sage               SageMath CAS. sage -c 'from sage.all import *; print(factor(n))'
                    ECM factoring: sage -c 'from sage.all import *; print(ecm.factor(n))'
                    LLL lattice: sage -c 'M=matrix(ZZ,[...]); print(M.LLL())'
+john               Crack hashes. zip2john f.zip > h; john --wordlist=/usr/share/wordlists/rockyou.txt h
+                   Also rar2john, pdf2john.pl, ssh2john.py, office2john.py, keepass2john
+fcrackzip          Old zip encryption. fcrackzip -u -D -p rockyou.txt f.zip
 cado-nfs           Number Field Sieve (large factoring/DLP). cado-nfs <N>
 flatter            Fast LLL lattice reduction. flatter < input_matrix
 
@@ -67,6 +103,7 @@ make / cmake       Build systems.
 jq                 JSON processor. cat file.json | jq '.key'
 
 == ARCHIVE ==
+7z / unrar         7z, rar and more.
 zip / unzip        ZIP archives.
 git                Version control / clone repos.
 
@@ -101,8 +138,8 @@ keras              Keras deep learning. import keras — model loading, inferenc
 PyJWT              JWT encode/decode. import jwt; jwt.encode(payload, key, algorithm='HS256')
 
 == NOTES ==
-- Sandbox runs ARM64. Do NOT execute x86/x86-64 binaries locally.
-  Use Ghidra tools for RE, and interact with remote services for dynamic analysis.
+- Run `uname -m` for the architecture. A binary for the same one runs here directly.
+  For another one use qemu-<arch>-static.
 - Need a package not listed? Run `pip install <pkg>` or `uv pip install <pkg>`.
 - Distfiles are at /challenge/distfiles/ (read-only)
 - Write generated/repaired files to /challenge/workspace/ (writable)

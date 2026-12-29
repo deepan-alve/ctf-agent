@@ -16,10 +16,15 @@ SPEC = "codex/gpt-5.4"
 class FakeSolver:
     def __init__(self, spec, logs, result=None):
         self.tracer, self.result = SolverTracer("web", spec, logs), result
+        self.model_spec = spec
+        self.control = None
         self.sandbox, self.stops, self.running = object(), 0, asyncio.Event()
 
     async def start(self):
         pass
+
+    def hand_task(self, text):
+        self.task = text
 
     async def run_until_done_or_gave_up(self):
         self.running.set()
@@ -37,8 +42,8 @@ class Handoff(unittest.IsolatedAsyncioTestCase):
             out_of_quota = SolverResult(flag=None, status=QUOTA_ERROR, findings_summary="", step_count=1, cost_usd=0.0, log_path="")
             first, second = FakeSolver(SPEC, logs, out_of_quota), FakeSolver("azure/gpt-5.4", logs)
             swarm = ChallengeSwarm(challenge_dir="", meta=ChallengeMeta(name="web"), ctfd=None, cost_tracker=None, settings=SimpleNamespace())
-            swarm._create_solver = lambda spec: first
-            swarm._create_pydantic_solver = lambda spec, **kw: second
+            made = iter([first, second])
+            swarm._create_solver = lambda spec, sandbox=None: next(made)
 
             task = asyncio.create_task(swarm._run_solver(SPEC))
             await asyncio.wait_for(second.running.wait(), 5)
