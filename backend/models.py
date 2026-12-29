@@ -89,6 +89,14 @@ def resolve_model(spec: str, settings: Settings) -> Model:
                 model_id,
                 provider=GoogleProvider(api_key=settings.gemini_api_key),
             )
+        case "deepseek":
+            return OpenAIModel(
+                model_id,
+                provider=OpenAIProvider(
+                    base_url=settings.deepseek_base_url,
+                    api_key=settings.deepseek_api_key,
+                ),
+            )
         case "claude-sdk" | "codex":
             raise ValueError(
                 f"Provider '{provider}' uses its own solver backend, not Pydantic AI. "
@@ -109,8 +117,8 @@ def resolve_model_settings(spec: str) -> ModelSettings:
                 bedrock_cache_tool_definitions=True,
                 bedrock_cache_messages=True,
             )
-        case "azure" | "zen":
-            # Azure/Zen use OpenAI chat completions — server-side prompt caching
+        case "azure" | "zen" | "deepseek":
+            # Azure/Zen/DeepSeek use OpenAI chat completions — server-side prompt caching
             # is automatic, no explicit config needed. Set max_tokens to avoid
             # reserving the full context window.
             return OpenAIModelSettings(

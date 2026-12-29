@@ -30,7 +30,7 @@ from backend.models import model_id_from_spec
 from backend.output_types import solver_output_json_schema
 from backend.prompts import ChallengeMeta, build_prompt, list_distfiles
 from backend.sandbox import DockerSandbox
-from backend.solver_base import CANCELLED, ERROR, FLAG_FOUND, GAVE_UP, QUOTA_ERROR, SolverResult
+from backend.solver_base import CANCELLED, ERROR, FLAG_FOUND, GAVE_UP, QUOTA_ERROR, REFUSAL, SolverResult
 from backend.tracing import SolverTracer
 
 logger = logging.getLogger(__name__)
@@ -365,6 +365,10 @@ class ClaudeSolver:
             # Report per-run metrics so broken-solver detection works
             run_steps = self._step_count - steps_before
             run_cost = self._cost_usd - cost_before
+            from backend.refusal import is_refusal
+            if is_refusal(self._findings, had_tool_calls=run_steps > 0):
+                self.tracer.event("refusal_detected", step=self._step_count)
+                return self._result(REFUSAL, run_steps=run_steps, run_cost=run_cost)
             return self._result(GAVE_UP, run_steps=run_steps, run_cost=run_cost)
 
         except asyncio.CancelledError:

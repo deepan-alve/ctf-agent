@@ -20,6 +20,7 @@ from backend.solver_base import (
     FLAG_FOUND,
     GAVE_UP,
     QUOTA_ERROR,
+    REFUSAL,
     SolverProtocol,
     SolverResult,
 )
@@ -236,6 +237,31 @@ class ChallengeSwarm:
 
             if result.status == CANCELLED:
                 break
+
+            # Refusal: hand the context off to the uncensored fallback on the
+            # same container, so the step the model declined still gets done.
+            if result.status == REFUSAL:
+                fallback_spec = getattr(self.settings, "refusal_fallback_spec", "") or None
+                if fallback_spec:
+                    logger.warning(
+                        f"[{self.meta.name}/{model_spec}] Refusal — handing off to {fallback_spec}"
+                    )
+                    existing_sandbox = solver.sandbox
+                    solver.sandbox = None  # type: ignore[assignment]  # keep container alive
+                    await solver.stop()
+                    fb = self._create_pydantic_solver(
+                        fallback_spec, sandbox=existing_sandbox, owns_sandbox=True
+                    )
+                    fb.bump(
+                        "The previous model refused to continue this authorized CTF task. "
+                        f"Progress so far:\n{result.findings_summary}\n\nContinue and finish it."
+                    )
+                    self.solvers[model_spec] = fb
+                    await fb.start()
+                    solver = fb
+                    continue
+                # No fallback configured — treat as an ordinary give-up (bump).
+                result.status = GAVE_UP
 
             # Quota exhaustion: fall back to API-backed Pydantic AI solver
             if result.status == QUOTA_ERROR:

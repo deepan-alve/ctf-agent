@@ -37,4 +37,9 @@ class Settings(BaseSettings):
     container_cpus: float = 2.0
     max_concurrent_cap: int = 10
 
+    # DeepSeek / uncensored host for the refusal router
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = ""
+    refusal_fallback_spec: str = ""  # e.g. "deepseek/deepseek-chat"; empty disables handoff
+
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
