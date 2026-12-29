@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,9 @@ def _summarize(path: Path) -> dict[str, Any]:
     cost = 0.0
     last_ts = 0.0
     last_label = ""
+    tokens_in = 0
+    tokens_out = 0
+    tokens_cached = 0
 
     for e in events:
         t = e.get("type")
@@ -62,6 +66,10 @@ def _summarize(path: Path) -> dict[str, Any]:
             steps = max(steps, e["step"])
         if isinstance(e.get("cost_usd"), (int, float)):
             cost = max(cost, float(e["cost_usd"]))
+        if t == "usage":
+            tokens_in += int(e.get("input_tokens", 0) or 0)
+            tokens_out += int(e.get("output_tokens", 0) or 0)
+            tokens_cached += int(e.get("cache_read_tokens", 0) or 0)
         if t == "tool_call":
             last_label = f"call {e.get('tool', '?')}"
         elif t == "tool_result":
@@ -93,6 +101,10 @@ def _summarize(path: Path) -> dict[str, Any]:
         "events": len(events),
         "last_ts": last_ts,
         "last_label": last_label,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "tokens_cached": tokens_cached,
+        "tokens": tokens_in + tokens_cached + tokens_out,
     }
 
 
@@ -102,11 +114,20 @@ def api_runs() -> JSONResponse:
         return JSONResponse({"runs": [], "logs_dir": str(LOGS_DIR)})
     files = sorted(LOGS_DIR.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
     runs = [_summarize(p) for p in files]
+    now = time.time()
+    terminal = ("solved", "gave_up", "refusal", "error")
     return JSONResponse(
         {
             "runs": runs,
             "logs_dir": str(LOGS_DIR),
             "solved": sum(1 for r in runs if r["status"] == "solved"),
+            "running": sum(1 for r in runs if r["status"] == "in_progress" and now - r["last_ts"] < 25),
+            "done": sum(1 for r in runs if r["status"] in terminal),
+            "tokens_in": sum(r["tokens_in"] for r in runs),
+            "tokens_out": sum(r["tokens_out"] for r in runs),
+            "tokens_cached": sum(r["tokens_cached"] for r in runs),
+            "tokens": sum(r["tokens"] for r in runs),
+            "cost": round(sum(r["cost_usd"] for r in runs), 4),
         }
     )
 

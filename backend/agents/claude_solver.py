@@ -348,6 +348,12 @@ class ClaudeSolver:
                         provider_spec="claude-sdk",
                         duration_seconds=time.monotonic() - t0,
                     )
+                    self.tracer.usage(
+                        input_tokens=int(msg_usage.get("input_tokens", 0) or 0),
+                        output_tokens=int(msg_usage.get("output_tokens", 0) or 0),
+                        cache_read=int(msg_usage.get("cache_read_input_tokens", msg_usage.get("cache_read_tokens", 0)) or 0),
+                        cost_usd=turn_cost,
+                    )
 
                     output = getattr(message, "structured_output", None)
                     if output:
