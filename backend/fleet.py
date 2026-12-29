@@ -32,6 +32,7 @@ SILENT_AFTER_S = 15 * 60
 ACTIVITY_WINDOW_S = 10 * 60
 ACTIVITY_BINS = 60
 LANE_BINS = 120
+PACE_BINS = 72
 FEED_LIMIT = 80
 
 ACTIVE = ("starting", "working", "waiting")
@@ -455,6 +456,7 @@ class Fleet:
             "flags": shown,
             "models": self._models(agents, flags),
             "feed": feed,
+            "pace": self._pace(agents),
             "writeups": len(list(self.writeups.glob("*.md"))) if self.writeups.exists() else 0,
         }
 
@@ -522,6 +524,14 @@ class Fleet:
                         "cost": round(r["cost"], 4), "median_took": took[len(took) // 2] if took else None})
         out.sort(key=lambda r: (-r["won"], -r["active"], r["label"], r["effort"] or ""))
         return out
+
+    def _pace(self, agents) -> dict[str, Any] | None:
+        """Steps taken by everyone, from the first run to the last event."""
+        if not agents:
+            return None
+        start, end = min(a["started"] for a in agents), max(a["last"] for a in agents)
+        times = [e["ts"] for a in agents for e in self._tails[a["id"]].events if e.get("type") == "tool_call"]
+        return {"start": start, "end": end, "bins": _bins(times, start, end, PACE_BINS)}
 
     def _feed(self, agents, flags, coordinator) -> list[dict[str, Any]]:
         """What happened, newest first. Tool calls stay in the trace."""

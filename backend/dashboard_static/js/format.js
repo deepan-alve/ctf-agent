@@ -39,7 +39,7 @@ export const STATUS = {
   starting: ["Starting", "Waiting for a container."],
   working: ["Working", "Running a command or thinking."],
   waiting: ["Waiting", "Had no luck. Tries again after a pause, with notes from the other agents."],
-  found: ["Found the flag", ""],
+  found: ["Found flag", ""],
   handed_over: ["Handed over", "Another model took over in the same container."],
   gave_up: ["Gave up", "Ended without a flag."],
   failed: ["Failed", "Ended with an error."],
@@ -67,5 +67,8 @@ export const SAID = {
 };
 export const SENT = new Set(["accepted", "rejected", "unverified"]);
 
-export const STATE = { accepted: "Accepted", found: "Flag found", working: "Working", stopped: "Stopped", idle: "Not started" };
-export const RUNG = { accepted: 3, found: 2, working: 1, stopped: 0, idle: 0 };
+export const STATE = { accepted: "Solved", found: "Flag found", working: "Working", stopped: "Stopped", idle: "Not started" };
+
+/** Work first, then what is left, then what is done. */
+const ORDER = { working: 0, found: 1, stopped: 2, idle: 3, accepted: 4 };
+export const byState = (a, b) => ORDER[a.state] - ORDER[b.state] || b.active - a.active || a.value - b.value || a.name.localeCompare(b.name);

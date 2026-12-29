@@ -6,6 +6,8 @@ const js = "../backend/dashboard_static/js/";
 const { span, money, short } = await import(`${js}format.js`);
 const { output, readSteps } = await import(`${js}pages/run.js`);
 const { markdown } = await import(`${js}pages/writeups.js`);
+const { score, ticks } = await import(`${js}chart.js`);
+const { columns } = await import(`${js}pages/overview.js`);
 
 test("times read the way people say them", () => {
   assert.deepEqual([0, 59.6, 252, 7500].map(span), ["0s", "1m 00s", "4m 12s", "2h 05m"]);
@@ -36,4 +38,16 @@ test("writeup text never becomes markup", () => {
   const [p] = markdown('<img src=x onerror="alert(1)">');
   assert.equal(p.type, "p");
   assert.ok(JSON.stringify(p.props.children).includes("<img src=x"));
+});
+
+test("the score line ends on the real total", () => {
+  const solve = (name, value, found) => ({ name, value, state: "accepted", solver: found ? { found } : null });
+  const { from, steps } = score([solve("b", 200, 30), solve("a", 100, 20), solve("before the logs", 50, null), { name: "open", value: 400, state: "working" }], 10);
+  assert.equal(from, 50);
+  assert.deepEqual(steps.map((p) => [p.c.name, p.sum]), [["a", 150], ["b", 350]]);
+  assert.deepEqual([ticks(950), ticks(4)], [[0, 500, 1000], [0, 2, 4]]);
+});
+
+test("no challenge card is left alone on a row when a tighter grid avoids it", () => {
+  assert.deepEqual([[4, 1636], [4, 1004], [5, 1636], [3, 700], [1, 1636], [6, 340]].map(([n, w]) => columns(n, w)), [4, 2, 3, 2, 1, 1]);
 });

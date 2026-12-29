@@ -131,7 +131,7 @@ class Board(Floor):
 
     def test_an_empty_folder_is_fine(self):
         s = Fleet(self.root / "none", self.root / "none", self.root / "none").state(NOW)
-        self.assertEqual((s["agents"], s["flags"], s["challenges"]), ([], [], []))
+        self.assertEqual((s["agents"], s["flags"], s["challenges"], s["pace"]), ([], [], [], None))
 
     def test_notes_and_coordinator_reach_the_log(self):
         self.trace("a", {"type": "finding", "text": "The key is reused."})
@@ -150,6 +150,14 @@ class Board(Floor):
         lane = next(x for r in rounds for x in r["lanes"] if x["agent"] == "trace-a")
         self.assertEqual([t["text"] for t in lane["tail"]], [f"run {i}" for i in range(11, 3, -1)])
         self.assertEqual(sum(lane["bins"]), 12)
+
+    def test_pace_counts_every_step_once(self):
+        call = {"type": "tool_call", "tool": "Bash", "args": "{}"}
+        self.trace("a", *[call] * 5)
+        self.trace("b", *[call] * 3, {"type": "finding", "text": "not a step"}, challenge="pwn")
+        pace = self.fleet.state(NOW)["pace"]
+        self.assertEqual(sum(pace["bins"]), 8)
+        self.assertLess(pace["start"], pace["end"])
 
 
 class Tailing(Floor):

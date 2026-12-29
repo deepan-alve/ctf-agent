@@ -1,6 +1,8 @@
-import { Component, el, h, render, useEffect } from "./dom.js";
-import { Empty, Logo } from "./parts.js";
-import { startPolling, useRoute, useStore } from "./store.js";
+import { Component, el, h, render, useEffect, useRef, useState } from "./dom.js";
+import { byState, count } from "./format.js";
+import { Empty, Icon, Logo, Mark, StateIcon, nameOf } from "./parts.js";
+import { Search } from "./search.js";
+import { startPolling, url, useRoute, useStore } from "./store.js";
 import { Agents } from "./pages/agents.js";
 import { Challenges } from "./pages/challenges.js";
 import { Flags } from "./pages/flags.js";
@@ -18,7 +20,7 @@ function page(s, section, name, query) {
     case "agents": return name ? h(Run, { key: name, s, id: name }) : h(Agents, { s, query });
     case "flags": return h(Flags, { s, query });
     case "writeups": return h(Writeups, { s, name });
-    default: return h(Empty, { title: "Nothing at this address" }, el.a({ class: "link", href: "/" }, "Back to the overview"));
+    default: return h(Empty, { title: "Nothing at this address" }, el.a({ class: "btn", href: "/" }, "Back to the overview"));
   }
 }
 
@@ -31,13 +33,28 @@ class Guard extends Component {
   }
 }
 
+/** A flag the platform just accepted, while you are looking at another page. */
+function Toasts({ s }) {
+  const seen = useRef(null);
+  const [shown, show] = useState([]);
+  useEffect(() => {
+    const won = s.flags.filter((f) => f.verdict === "accepted"), fresh = seen.current ? won.filter((f) => !seen.current.has(f.flag)) : [];
+    seen.current = new Set(won.map((f) => f.flag));
+    if (!fresh.length) return;
+    show((old) => [...old, ...fresh].slice(-3));
+    setTimeout(() => show((old) => old.filter((f) => !fresh.includes(f))), 8000);
+  }, [s]);
+  return el.div({ class: "toasts", role: "status" }, shown.map((f) => el.a({ class: "toast", key: f.flag, href: url("challenges", f.challenge) },
+    h(Mark, { a: f, size: 20 }), el.span(null, el.b(null, `${f.challenge} solved`), el.span({ class: "quiet" }, `by ${nameOf(f)}`)), f.value > 0 && el.span({ class: "gain" }, `+${count(f.value)}`))));
+}
+
 const plain = (part) => { try { return decodeURIComponent(part); } catch { return part; } };
 
 /** Names from the address, turned back into what the reader calls them. */
 function titleOf(s, section, name) {
   if (!name) return NAV.find(([k]) => k === section)?.[1] || "Not found";
   const a = section === "agents" && s?.agents.find((x) => x.id === name);
-  return a ? `${a.label}${a.effort ? ` ${a.effort}` : ""} on ${a.challenge}` : section === "writeups" ? "Writeup" : name;
+  return a ? `${nameOf(a)} on ${a.challenge}` : section === "writeups" ? "Writeup" : name;
 }
 
 function App() {
@@ -47,15 +64,21 @@ function App() {
   const title = titleOf(s, section, name);
   const working = s?.totals.working;
   useEffect(() => { document.title = `${working ? `(${working}) ` : ""}${title} - CTF Agent`; }, [title, working]);
-  return el.div({ class: "frame" },
-    el.header({ class: "bar" },
-      el.a({ class: "skip", href: "#main" }, "Skip to content"),
-      el.a({ class: "brand", href: "/" }, h(Logo), "CTF Agent"),
-      el.nav({ class: "nav", "aria-label": "Pages" }, el.ul(null, NAV.map(([key, word, n]) => el.li({ key }, el.a({ href: `/${key}`, "aria-current": key === section ? "page" : undefined },
-        word, s && n && el.span({ class: "n" }, n(s))))))),
-      el.div({ class: "bar-end" }, el.span({ role: "status" }, offline && el.span({ class: "offline" }, "Lost the server. Trying again.")),
-        s?.demo && el.span({ class: "demo", title: "A simulated CTF. None of these runs are real." }, "Demo data"))),
-    el.main({ id: "main", tabindex: -1 }, s ? h(Guard, { path }, page(s, section, name, query)) : offline ? h(Empty, { title: "Cannot reach the dashboard server" }, el.p(null, "Start it again:"), el.code(null, "ctf-dash")) : null));
+  return el.div({ class: "app" },
+    el.a({ class: "skip", href: "#main" }, "Skip to content"),
+    el.aside({ class: "side" },
+      el.a({ class: "brand", href: "/", "aria-label": "CTF Agent" }, h(Logo), el.span(null, "CTF Agent")),
+      h(Search, { s }),
+      el.nav({ class: "nav", "aria-label": "Pages" }, NAV.map(([key, word, n]) => el.a({ key, href: `/${key}`, title: word, "aria-current": key === section ? "page" : undefined },
+        h(Icon, { name: word.toLowerCase(), size: 17, stroke: 1.8 }), el.span(null, word), s && n && el.span({ class: "n" }, n(s))))),
+      s && el.nav({ class: "jump", "aria-label": "Challenges" }, el.h2(null, "Challenges"),
+        el.div({ class: "jump-list" }, [...s.challenges].sort(byState).map((c) => el.a({ key: c.name, href: url("challenges", c.name), "aria-current": section === "challenges" && name === c.name ? "page" : undefined, "data-s": c.state },
+          h(StateIcon, { state: c.state }), el.span({ class: "clip" }, c.name), c.active > 0 && el.span({ class: "n", title: "Agents on it" }, c.active))))),
+      s?.demo && el.p({ class: "demo", title: "None of these runs are real." }, "Simulated CTF")),
+    el.main({ id: "main", tabindex: -1 },
+      el.div({ role: "status" }, offline && el.p({ class: "offline" }, h(Icon, { name: "alert", size: 15 }), "Lost the server. Trying again.")),
+      s ? h(Guard, { path }, page(s, section, name, query)) : offline ? h(Empty, { title: "Cannot reach the dashboard server" }, el.p(null, "Start it again:"), el.code(null, "ctf-dash")) : null),
+    s && h(Toasts, { s }));
 }
 
 render(h(App), document.getElementById("app"));

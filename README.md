@@ -96,8 +96,8 @@ Open http://127.0.0.1:8008. Use `--port` for another port and `--logs` for anoth
 | Flags | Every flag found, who found it, what the platform said, and what is still missing |
 | Writeups | How each solve was done |
 
-Each challenge is a flag on a pole. The flag is the maritime signal for the first letter of its
-category, and it climbs from idle to working to found to accepted.
+Press `Ctrl+K` or `/` to jump to any challenge, agent or flag. Colour always means a state: blue is
+working, amber is waiting or not accepted yet, green is accepted, red is rejected or failed.
 
 The previous single page is still at `/v1`.
 

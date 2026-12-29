@@ -1,7 +1,6 @@
 import { el, h, useEffect, useLayoutEffect, useRef, useState } from "../dom.js";
 import { ACTIVE, count, iso, money, plural, short, span, timeSec, when } from "../format.js";
-import { Copy, Empty, Facts, Icon, Status, Verdict, Who } from "../parts.js";
-import { Pennant } from "../signals.js";
+import { Copy, Empty, Facts, Icon, Kind, Status, Verdict, Who } from "../parts.js";
 import { store, url } from "../store.js";
 
 /** Tool results arrive as text. Claude's shell results are a printed Python dict. */
@@ -28,6 +27,8 @@ const NOTE = {
   finish: (e) => ({ flag_found: ["Finished with a flag"], gave_up: ["Out of ideas for now"], cancelled: ["Called off"], refusal: ["Ended on a refusal"], quota_error: ["Out of quota"], error: ["Ended with an error"] })[e.status],
 };
 
+const LOOKS = { start: "play", finding: "note", wait: "clock", bump: "play", handoff: "right", finish: "flags" };
+
 /** Join each call with its result, and drop bookkeeping events. */
 export function readSteps(events) {
   const out = [];
@@ -40,7 +41,7 @@ export function readSteps(events) {
       const call = out.findLast((x) => x.kind === "step" && x.n === e.step);
       if (call) { call.result = output(e.result || ""); call.took = e.ts - call.ts; }
     } else if (e.type === "submission") out.push({ kind: "flag", ts: e.ts, flag: e.flag, verdict: e.verdict });
-    else if (NOTE[e.type]) { const note = NOTE[e.type](e); if (note) out.push({ kind: "note", ts: e.ts, title: note[0], text: note[1] }); }
+    else if (NOTE[e.type]) { const note = NOTE[e.type](e); if (note) out.push({ kind: "note", ts: e.ts, title: note[0], text: note[1], icon: LOOKS[e.type] || "alert" }); }
   }
   return out;
 }
@@ -49,7 +50,7 @@ const RUNS_ON = { "claude-sdk": "Claude subscription", codex: "Codex subscriptio
 const LONG = 600;
 function Step({ x }) {
   if (x.kind !== "step") {
-    return el.li({ class: "step note" }, el.span({ class: "n" }), el.time({ datetime: iso(x.ts) }, timeSec(x.ts)),
+    return el.li({ class: "step note", "data-v": x.verdict }, el.span({ class: "n" }, h(Icon, { name: x.kind === "flag" ? "flags" : x.icon, size: 15 })), el.time({ datetime: iso(x.ts) }, timeSec(x.ts)),
       x.kind === "flag" ? el.div({ class: "where" }, el.strong(null, "Flag"), el.span({ class: "flagtext", "data-v": x.verdict }, x.flag), h(Verdict, { v: x.verdict }))
         : el.div(null, el.strong(null, x.title), x.text && el.span({ class: "soft" }, ` ${x.text}`)));
   }
@@ -88,20 +89,19 @@ export function Run({ s, id }) {
   if (!a) return h(Empty, { title: "No such agent" }, el.p(null, missing ? "Its trace is not in the logs folder." : "Looking for its trace."));
   const flags = s.flags.filter((f) => f.agents.includes(id));
   const team = s.agents.filter((x) => x.swarm === a.swarm && x.id !== id);
-  return el.div({ class: "run" },
-    el.section({ class: "trace", ref: box, onScroll: (e) => { const b = e.currentTarget; follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80; }, "aria-label": "Trace" },
-      el.header({ class: "trace-head" }, el.div(null, el.h1(null, h(Who, { a, size: 24 }))),
-        el.a({ class: "where", href: url("challenges", a.challenge) }, h(Pennant, { category: a.category }), el.span({ class: "link" }, a.challenge)), h(Status, { a })),
-      events === null ? null : el.ol(null, readSteps(events).map((x, i) => h(Step, { key: i, x })))),
-    el.aside({ class: "rail" },
-      el.section(null, el.h2(null, "This run"), h(Facts, { rows: [
-        ["Started", when(a.started, s.now)], [a.ended ? "Ran for" : "Running for", span(a.elapsed)], ["Steps", count(a.steps)], ["Tries", count(a.tries)],
-        ["Tokens", a.has_tokens ? `${short(a.tokens_in)} in, ${short(a.tokens_out)} out` : "not recorded"], ["Cost", money(a.cost), "At API prices. Agents on a subscription are not billed per token."],
-        a.provider && ["Runs on", RUNS_ON[a.provider] || `${a.provider} API`],
-        a.takes_over && ["Took over", "from another agent"], a.handed_to && ["Handed to", a.handed_to],
-      ] })),
-      flags.length > 0 && el.section(null, el.h2(null, flags.length === 1 ? "Flag" : "Flags"), flags.map((f) => el.div({ class: "flagrow", key: f.flag },
-        el.span({ class: "flagtext", "data-v": f.verdict }, f.flag), el.div(null, h(Verdict, { v: f.verdict }), h(Copy, { text: f.flag }))))),
-      team.length > 0 && el.section(null, el.h2(null, "Same challenge"), el.div({ class: "index", style: { border: 0, padding: 0 } }, team.map((x) => el.a({ key: x.id, href: url("agents", x.id) },
-        h(Icon, { name: x.brand === "other" ? "other" : x.brand, size: 18, stroke: 1.7 }), el.span({ class: "name clip" }, `${x.label} ${x.effort || ""}`), h(Status, { a: x, timed: false })))))));
+  return el.div({ class: "page run" },
+    el.header({ class: "head" }, el.nav({ class: "crumbs", "aria-label": "You are here" }, el.a({ class: "link", href: url("challenges", a.challenge) }, h(Kind, { category: a.category, size: 15 }), a.challenge), el.span({ "aria-hidden": "true" }, "/"), el.h1(null, h(Who, { a, size: 20 }))), h(Status, { a, timed: true })),
+    el.div({ class: "beside" },
+      el.section({ class: "card trace", ref: box, onScroll: (e) => { const b = e.currentTarget; follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80; }, "aria-label": "Trace", tabindex: 0 },
+        events === null ? null : el.ol(null, readSteps(events).map((x, i) => h(Step, { key: i, x })))),
+      el.div({ class: "stack" },
+        el.section({ class: "card" }, el.div({ class: "title" }, el.h2(null, "This run")), h(Facts, { rows: [
+          ["Started", when(a.started, s.now)], a.ended && ["Ran for", span(a.elapsed)], ["Steps", count(a.steps)], ["Tries", count(a.tries)],
+          ["Tokens", a.has_tokens ? `${short(a.tokens_in)} in, ${short(a.tokens_out)} out` : "not recorded"], ["Cost", money(a.cost), "At API prices. Agents on a subscription are not billed per token."],
+          a.provider && ["Runs on", RUNS_ON[a.provider] || `${a.provider} API`],
+          a.takes_over && ["Took over", "from another agent"], a.handed_to && ["Handed to", a.handed_to],
+        ] })),
+        flags.length > 0 && el.section({ class: "card" }, el.div({ class: "title" }, el.h2(null, flags.length === 1 ? "Flag" : "Flags")), el.ul({ class: "list" }, flags.map((f) => el.li({ class: "tried", key: f.flag },
+          el.div({ class: "where" }, el.span({ class: "flagtext", "data-v": f.verdict }, f.flag), h(Copy, { text: f.flag })), h(Verdict, { v: f.verdict }))))),
+        team.length > 0 && el.section({ class: "card" }, el.div({ class: "title" }, el.h2(null, "Same challenge")), el.ul({ class: "list" }, team.map((x) => el.li({ key: x.id }, el.a({ class: "mate", href: url("agents", x.id) }, h(Who, { a: x }), h(Status, { a: x })))))))));
 }

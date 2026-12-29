@@ -1,7 +1,6 @@
 import { el, h } from "../dom.js";
 import { count, money, span, when } from "../format.js";
-import { Empty, Facts, Icon, Who } from "../parts.js";
-import { Pennant } from "../signals.js";
+import { Empty, Facts, Kind, Who } from "../parts.js";
 import { url, useJson } from "../store.js";
 
 const inline = (text) => text.split(/(`[^`]+`)/).map((t) => (t.startsWith("`") && t.length > 2 ? el.code(null, t.slice(1, -1)) : t));
@@ -33,26 +32,22 @@ export function markdown(text) {
 }
 
 /** What the solve took. The writeup itself says how. */
-const Effort = ({ c }) => el.aside({ class: "rail" },
-  c.solver && el.section(null, el.h2(null, "Solved by"),
-    el.a({ class: "pad", href: c.solver.agent ? url("agents", c.solver.agent) : url("challenges", c.name) }, h(Who, { a: c.solver, size: 20 })),
-    h(Facts, { rows: [c.solver.took !== null && ["Took", span(c.solver.took)], ["Worth", `${count(c.value)} points`]] })),
-  el.section(null, el.h2(null, "Everyone's work"),
-    h(Facts, { rows: [["Agents", count(c.agents)], ["Steps", count(c.steps)], ["Cost", money(c.cost), "At API prices. Agents on a subscription are not billed per token."]] }),
-    el.a({ class: "pad link", href: url("challenges", c.name) }, "See the race")));
+const Effort = ({ c }) => el.section({ class: "card effort-card" },
+  c.solver && el.div({ class: "title" }, el.a({ href: c.solver.agent ? url("agents", c.solver.agent) : url("challenges", c.name) }, h(Who, { a: c.solver, size: 18 }))),
+  h(Facts, { rows: [c.solver && c.solver.took !== null && ["Took", span(c.solver.took)], c.value > 0 && ["Worth", `${count(c.value)} points`], ["Agents", count(c.agents)], ["Steps", count(c.steps)], ["Cost", money(c.cost), "At API prices. Agents on a subscription are not billed per token."]] }),
+  el.a({ class: "btn", href: url("challenges", c.name) }, "See the race"));
 
 export function Writeups({ s, name }) {
   const { data } = useJson("/api/writeups", s.writeups);
-  const all = data?.writeups || [];
-  const open = name || all[0]?.name;
+  const all = data?.writeups || [], open = name || all[0]?.name;
   const about = s.challenges.find((c) => c.name === all.find((w) => w.name === open)?.title);
   const page = useJson(open ? `/api/writeups/${encodeURIComponent(open)}` : "/api/writeups", open);
-  if (data && !all.length) return h(Empty, { title: "No writeups yet" }, el.p(null, "Each solve writes one: how it was done, and the commands that did it."));
-  return el.div({ class: "split", "data-open": name ? "" : undefined },
-    el.nav({ class: "index", "aria-label": "Writeups" }, all.map((w) => el.a({ key: w.name, href: url("writeups", w.name), "aria-current": w.name === open ? "page" : undefined },
-      h(Pennant, { category: w.category, size: 24 }), el.span({ class: "name clip" }, w.title), el.span({ class: "pts" }, when(w.ts, s.now)), el.span({ class: "sub clip" }, w.approach)))),
-    el.div({ class: "detail beside" },
-      el.article({ class: "read" }, el.a({ class: "back btn", href: "/writeups" }, h(Icon, { name: "back" }), "All writeups"),
-        page.missing ? h(Empty, { title: "No such writeup" }) : page.data?.text && el.div({ class: "paper" }, markdown(page.data.text))),
-      about && h(Effort, { c: about })));
+  const head = el.header({ class: "head" }, el.nav({ class: "crumbs", "aria-label": "You are here" }, name ? el.a({ class: "link only-small", href: "/writeups" }, "Writeups") : null, el.h1(name ? { class: "only-wide" } : null, "Writeups")));
+  if (data && !all.length) return el.div({ class: "page" }, head, h(Empty, { title: "No writeups yet" }, el.p(null, "Each solve writes one: how it was done, and the commands that did it.")));
+  return el.div({ class: "page reader", "data-open": name ? "" : undefined }, head,
+    el.div({ class: "reading" },
+      el.nav({ class: "card index", "aria-label": "Writeups" }, all.map((w) => el.a({ key: w.name, href: url("writeups", w.name), "aria-current": w.name === open ? "page" : undefined },
+        h(Kind, { category: w.category }), el.span({ class: "name clip" }, w.title), el.time(null, when(w.ts, s.now)), el.span({ class: "sub" }, w.approach)))),
+      el.article({ class: "card paper" }, page.missing ? h(Empty, { title: "No such writeup" }) : page.data?.text && markdown(page.data.text)),
+      about ? h(Effort, { c: about }) : el.div(null)));
 }

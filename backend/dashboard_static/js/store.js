@@ -1,4 +1,4 @@
-import { useEffect, useState } from "./dom.js";
+import { useEffect, useLayoutEffect, useState } from "./dom.js";
 
 const EVERY_MS = 2000;
 const listeners = new Set();
@@ -85,3 +85,14 @@ export function useRoute() {
   return route;
 }
 export const url = (...parts) => `/${parts.map(encodeURIComponent).join("/")}`;
+
+/** The size of an element, kept up to date. */
+export function useSize(ref) {
+  const [size, set] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const seen = new ResizeObserver(([e]) => set({ w: e.contentRect.width, h: e.contentRect.height }));
+    seen.observe(ref.current);
+    return () => seen.disconnect();
+  }, []);
+  return size;
+}

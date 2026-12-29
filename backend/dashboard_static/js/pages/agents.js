@@ -1,5 +1,5 @@
 import { el, h } from "../dom.js";
-import { ACTIVE, count, money, plural, short, span } from "../format.js";
+import { ACTIVE, money, plural, short, span } from "../format.js";
 import { Empty, Facts, Tabs, Who } from "../parts.js";
 import { go } from "../store.js";
 import { AgentTable } from "./overview.js";
@@ -12,21 +12,21 @@ const SHOW = {
   over: ["Ended without one", (a) => !ACTIVE.has(a.status) && a.status !== "found"],
 };
 
+const Model = ({ m }) => el.section({ class: "card model", "aria-label": `${m.label} ${m.effort || ""}` },
+  el.header(null, h(Who, { a: m, size: 20 }), m.active > 0 && el.span({ class: "quiet" }, `on ${m.active} now`)),
+  el.p({ class: "value" }, m.won, el.span(null, `of ${plural(m.challenges, "challenge")}`)),
+  el.div({ class: "meter", "aria-hidden": "true" }, Array.from({ length: m.challenges }, (_, i) => el.i({ key: i, "data-on": i < m.won ? "" : undefined }))),
+  h(Facts, { rows: [["Time to flag", m.median_took === null ? "none yet" : span(m.median_took), "The middle value of its solves"], ["Tokens", m.tokens ? short(m.tokens) : "unknown"], ["Cost", money(m.cost)]] }));
+
 export function Agents({ s, query }) {
   const show = SHOW[query.get("show")] ? query.get("show") : "all";
   const rows = s.agents.filter(SHOW[show][1]);
-  return el.div({ class: "sheet" },
-    el.header({ class: "sheet-head" }, el.div(null, el.h1(null, "Agents"), el.p(null, "Each model at each effort level, across every challenge.")),
-      h(Tabs, { label: "Show agents", value: show, onPick: (k) => go(k === "all" ? "/agents" : `/agents?show=${k}`, true),
-        options: Object.entries(SHOW).map(([k, [word, test]]) => [k, word, s.agents.filter(test).length]) })),
-    el.div({ class: "models" }, s.models.map((m) => el.section({ class: "model", key: m.spec, "aria-label": `${m.label} ${m.effort || ""}` },
-      h(Who, { a: m, size: 20 }),
-      el.div({ class: "big" }, m.won, el.span(null, `${m.won === 1 ? "flag" : "flags"} from ${plural(m.challenges, "challenge")}`)),
-      h(Facts, { rows: [
-        ["Now", m.active ? `on ${plural(m.active, "challenge")}` : "off duty"],
-        ["Time to flag", m.median_took === null ? "none yet" : span(m.median_took), "The middle value of its solves"],
-        ["Steps", count(m.steps)], ["Tokens", m.tokens ? short(m.tokens) : "not recorded"], ["Cost", money(m.cost)],
-      ] })))),
-    el.div({ class: "scroll" }, rows.length ? h(AgentTable, { agents: rows, flags: s.flags, grouped: show === "all" })
-      : h(Empty, { title: "Nobody here" }, el.p(null, "No agent matches this filter right now."))));
+  return el.div({ class: "page" },
+    el.header({ class: "head" }, el.h1(null, "Agents")),
+    s.models.length > 1 && el.div({ class: "title" }, el.h2(null, "Flags won by each model")),
+    s.models.length > 1 && el.div({ class: "models" }, s.models.map((m) => h(Model, { key: m.spec, m }))),
+    el.div({ class: "title" }, el.h2(null, "Runs"), h(Tabs, { label: "Show agents", value: show, onPick: (k) => go(k === "all" ? "/agents" : `/agents?show=${k}`, true),
+      options: Object.entries(SHOW).map(([k, [word, test]]) => [k, word, s.agents.filter(test).length]) })),
+    rows.length ? el.div({ class: "card table" }, h(AgentTable, { agents: rows, flags: s.flags }))
+      : h(Empty, { title: "No agents here" }, el.p(null, show === "all" ? "Start a solve and they show up here." : "No agent matches this filter.")));
 }
