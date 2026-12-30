@@ -272,3 +272,48 @@
   .convo { max-height: 60vh; }
   .to-latest { bottom: 150px; }
 }
+
+/* ---- Competitions: folders by CTF, subfolders by category --------------- */
+.competitions .head .tabs { margin-inline-start: auto; }
+.folders { display: flex; flex-direction: column; gap: var(--s3); }
+.folder, .subfolder { border: 1px solid var(--line); border-radius: var(--r-l); background: var(--card); overflow: hidden; }
+.folder > summary, .subfolder > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--s2); padding: 11px var(--s4); user-select: none; }
+.folder > summary::-webkit-details-marker, .subfolder > summary::-webkit-details-marker { display: none; }
+.folder > summary:hover, .subfolder > summary:hover { background: var(--raised); }
+.folder > summary > svg:first-child, .subfolder > summary > svg:first-child { color: var(--ink-3); transition: transform 150ms var(--ease); flex: none; }
+.folder[open] > summary > svg:first-child, .subfolder[open] > summary > svg:first-child { transform: rotate(90deg); }
+.folder > summary .nm { font-weight: 650; }
+.subfolder > summary .nm { font-weight: 500; text-transform: capitalize; color: var(--ink-2); }
+.folder .tally, .subfolder .tally { color: var(--ink-3); font-size: var(--t-s); font-variant-numeric: tabular-nums; }
+.folder .tally { margin-inline-start: auto; }
+.subfolder .tally { margin-inline-start: auto; }
+.folder .pts.won { color: var(--green); font-size: var(--t-s); font-variant-numeric: tabular-nums; }
+.folder .live { font-size: var(--t-xs); color: var(--blue); background: var(--blue-bg); padding: 1px 7px; border-radius: 999px; }
+.cats { padding: 0 var(--s3) var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
+.subfolder { background: var(--panel); }
+.crows { border-top: 1px solid var(--line); }
+.crow { display: flex; align-items: center; gap: var(--s3); padding: 7px var(--s4) 7px var(--s5); border-top: 1px solid var(--line); }
+.crow:first-child { border-top: none; }
+.crow-main { display: flex; align-items: center; gap: var(--s2); min-width: 0; flex: 1; }
+.crow-main .nm { color: var(--ink); }
+.crow-main:hover .nm { color: var(--mulberry-ink); }
+.crow .pts { color: var(--ink-3); font-size: var(--t-s); font-variant-numeric: tabular-nums; }
+.crow-end { display: flex; align-items: center; gap: var(--s2); flex: none; }
+.crow-end .mini { color: var(--ink-3); font-size: var(--t-xs); }
+.wu { display: inline-flex; gap: 6px; }
+.btn.tiny { min-height: 24px; padding: 0 8px; font-size: var(--t-xs); gap: 4px; border-radius: var(--r-s); }
+
+.history .list > li.hrow { display: flex; align-items: center; gap: var(--s3); padding: 10px var(--s4); border-top: 1px solid var(--line); }
+.history .list > li.hrow:first-child { border-top: none; }
+.hmain { flex: 1; min-width: 0; }
+.hmain .nm { color: var(--ink); font-weight: 500; }
+.hmain .nm:hover { color: var(--mulberry-ink); }
+.hmain .sub { display: flex; align-items: center; gap: var(--s2); color: var(--ink-3); font-size: var(--t-xs); margin-top: 2px; }
+.hmain .sub .comp { color: var(--ink-2); background: var(--raised); padding: 1px 7px; border-radius: 999px; }
+.hmain .sub .cat { text-transform: capitalize; }
+.hrow .flagtext { font-size: var(--t-xs); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrow .ago { color: var(--ink-3); font-size: var(--t-xs); white-space: nowrap; }
+@media (max-width: 860px) {
+  .hrow .flagtext, .hrow .ago { display: none; }
+  .competitions .head .tabs { margin-inline-start: 0; width: 100%; }
+}

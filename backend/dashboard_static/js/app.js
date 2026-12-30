@@ -5,6 +5,7 @@ import { Search } from "./search.js";
 import { startPolling, url, useRoute, useStore } from "./store.js";
 import { Agents } from "./pages/agents.js";
 import { Challenges } from "./pages/challenges.js";
+import { Competitions } from "./pages/competitions.js";
 import { Flags } from "./pages/flags.js";
 import { Overview } from "./pages/overview.js";
 import { Harness } from "./pages/harness.js";
@@ -13,13 +14,14 @@ import { Health, System } from "./pages/system.js";
 import { Writeups } from "./pages/writeups.js";
 
 const NAV = [["", "Overview"], ["agents", "Agents", (s) => s.totals.working + s.totals.waiting || s.totals.agents], ["challenges", "Challenges", (s) => s.totals.challenges],
-  ["flags", "Flags", (s) => s.flags.length], ["writeups", "Writeups", (s) => s.writeups], ["sites", "Sites"], ["system", "System"]];
+  ["competitions", "Competitions"], ["flags", "Flags", (s) => s.flags.length], ["writeups", "Writeups", (s) => s.writeups], ["sites", "Sites"], ["system", "System"]];
 const ON_PHONE = 4; // the rest sits behind More
 
 function page(s, section, name, query) {
   switch (section) {
     case "": return h(Overview, { s });
     case "challenges": return h(Challenges, { s, name });
+    case "competitions": return h(Competitions, { s });
     case "agents": return name ? h(Harness, { key: name, s, id: name }) : h(Agents, { s, query });
     case "flags": return h(Flags, { s, query });
     case "writeups": return h(Writeups, { s, name });

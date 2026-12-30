@@ -405,11 +405,15 @@ class Fleet:
                         "category": str(data.get("category") or ""), "value": int(data.get("value") or 0),
                         "about": " ".join(str(data.get("description") or "").split()),
                         "solved": str(name) in solved_on.get(site, ()), "site": site, "folder": str(meta.parent),
+                        # which CTF this challenge belongs to: a metadata field, else its folder, else Local.
+                        "competition": str(data.get("competition") or data.get("event") or site or "Local"),
                     }
+        board_site = self._last_board().get("site") or ""
         for c in self._last_board().get("challenges", []):
             row = out.setdefault(str(c["name"]), {"about": ""})
             row.update(category=c.get("category") or row.get("category", ""),
                        value=c.get("value") or row.get("value", 0), solved=bool(c.get("solved")))
+            row.setdefault("competition", board_site or "Local")
         return out
 
     def _last_board(self) -> dict[str, Any]:
@@ -462,6 +466,7 @@ class Fleet:
             known = by_name.get(row["challenge"])
             row["category"] = known["category"] if known else row.get("category", "")
             row["value"] = known["value"] if known else row.get("value", 0)
+            row["competition"] = known["competition"] if known else row.get("competition", "Local")
 
         solved = [c for c in challenges if c["state"] == "accepted"]
         shown = merge_flags(flags)
@@ -526,6 +531,7 @@ class Fleet:
                 "value": info.get("value") or next((a["value"] for a in mine if a["value"]), 0),
                 "about": info.get("about", ""),
                 "site": info.get("site", ""),
+                "competition": info.get("competition") or "Local",
                 "folder": info.get("folder", ""),
                 "state": state,
                 "agents": len(mine),
