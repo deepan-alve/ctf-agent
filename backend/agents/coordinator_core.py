@@ -10,6 +10,7 @@ from pathlib import Path
 from backend.deps import CoordinatorDeps
 from backend.prompts import ChallengeMeta
 from backend.solver_base import FLAG_FOUND
+from backend.tracing import log_coordinator, verdict_of
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,7 @@ async def do_spawn_swarm(deps: CoordinatorDeps, challenge_name: str) -> str:
 
     task = asyncio.create_task(_run_and_cleanup(), name=f"swarm-{challenge_name}")
     deps.swarm_tasks[challenge_name] = task
+    log_coordinator("spawn", challenge=challenge_name, agents=len(deps.model_specs))
     return f"Swarm spawned for {challenge_name} with {len(deps.model_specs)} models"
 
 
@@ -103,12 +105,16 @@ async def do_check_swarm_status(deps: CoordinatorDeps, challenge_name: str) -> s
 
 async def do_submit_flag(deps: CoordinatorDeps, challenge_name: str, flag: str) -> str:
     if deps.no_submit:
-        return f'DRY RUN — would submit "{flag.strip()}" for {challenge_name}'
-    try:
-        result = await deps.ctfd.submit_flag(challenge_name, flag)
-        return result.display
-    except Exception as e:
-        return f"submit_flag error: {e}"
+        display = f'DRY RUN — would submit "{flag.strip()}" for {challenge_name}'
+    else:
+        try:
+            result = await deps.ctfd.submit_flag(challenge_name, flag)
+            display = result.display
+        except Exception as e:
+            display = f"submit_flag error: {e}"
+    log_coordinator("submission", challenge=challenge_name, flag=flag.strip()[:500],
+                    verdict=verdict_of(display), display=display[:500])
+    return display
 
 
 async def do_kill_swarm(deps: CoordinatorDeps, challenge_name: str) -> str:
@@ -116,6 +122,7 @@ async def do_kill_swarm(deps: CoordinatorDeps, challenge_name: str) -> str:
     if not swarm:
         return f"No swarm running for {challenge_name}"
     swarm.kill()
+    log_coordinator("kill", challenge=challenge_name)
     return f"Swarm for {challenge_name} cancelled"
 
 
@@ -177,4 +184,5 @@ async def do_broadcast(deps: CoordinatorDeps, challenge_name: str, message: str)
     if not swarm:
         return f"No swarm running for {challenge_name}"
     await swarm.message_bus.broadcast(message)
+    log_coordinator("broadcast", challenge=challenge_name, text=message[:500])
     return f"Broadcast to all solvers on {challenge_name}"

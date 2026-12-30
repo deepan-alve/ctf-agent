@@ -28,7 +28,16 @@ from backend.models import (
 from backend.output_types import FlagFound
 from backend.prompts import ChallengeMeta, build_prompt, list_distfiles
 from backend.sandbox import DockerSandbox
-from backend.solver_base import CANCELLED, CORRECT_MARKERS, ERROR, FLAG_FOUND, GAVE_UP, SolverResult
+from backend.solver_base import (
+    CANCELLED,
+    ENDED,
+    ERROR,
+    FLAG_FOUND,
+    GAVE_UP,
+    PAUSED,
+    SWITCH,
+    SolverResult,
+)
 from backend.tools.flag import submit_flag
 from backend.tools.sandbox import (
     bash,
@@ -42,7 +51,7 @@ from backend.tools.sandbox import (
     write_file,
 )
 from backend.tools.vision import view_image
-from backend.tracing import SolverTracer
+from backend.tracing import SolverTracer, verdict_of
 
 logger = logging.getLogger(__name__)
 
@@ -80,9 +89,11 @@ class TracingToolset(WrapperToolset[SolverDeps]):
         if loop_status == "warn":
             result = f"{result}\n\n{LOOP_WARNING_MESSAGE}" if isinstance(result, str) else result
 
-        # Check for confirmed flag
-        if name == "submit_flag" and any(m in result_str for m in CORRECT_MARKERS):
-            self.tracer.event("flag_confirmed", tool=name, step=step)
+        if name == "submit_flag":
+            flag = str(tool_args.get("flag", "")).strip()
+            self.tracer.submission(flag, result_str, step)
+            if verdict_of(result_str) == "accepted":
+                self.tracer.event("flag_confirmed", tool=name, flag=flag, step=step)
 
         if step % 5 == 0 and ctx.deps.message_bus and isinstance(result, str):
             from backend.tools.core import do_check_findings
@@ -132,6 +143,7 @@ class Solver:
             image=getattr(settings, "sandbox_image", "ctf-sandbox"),
             challenge_dir=challenge_dir,
             memory_limit=getattr(settings, "container_memory_limit", "4g"),
+            cpus=getattr(settings, "container_cpus", 2.0),
         )
         self.use_vision = supports_vision(model_spec)
         self.deps = SolverDeps(
@@ -144,7 +156,7 @@ class Solver:
             cost_tracker=cost_tracker,
         )
         self.loop_detector = LoopDetector()
-        self.tracer = SolverTracer(meta.name, self.model_id)
+        self.tracer = SolverTracer(meta.name, model_spec)
         self.agent_name = f"{meta.name}/{self.model_id}"
         self._agent: Agent[SolverDeps, FlagFound] | None = None
         self._messages: list = []
@@ -152,18 +164,23 @@ class Solver:
         self._flag: str | None = None
         self._confirmed: bool = False
         self._findings: str = ""
+        self.control = None  # a backend.control.Control, set when the dashboard can reach this run
+        self.handoff_to = ""  # this is usually the end of a handoff chain, but kept for uniformity
+        self._handoff_brief: str | None = None
 
     async def start(self) -> None:
         """Start the sandbox and build the agent."""
         if not self.sandbox._container:
             await self.sandbox.start()
         self.deps.workspace_dir = self.sandbox.workspace_dir
+        self.tracer.sandbox(self.sandbox)
 
         arch_result = await self.sandbox.exec("uname -m", timeout_s=10)
         container_arch = arch_result.stdout.strip() or "unknown"
 
         distfile_names = list_distfiles(self.challenge_dir)
-        system_prompt = build_prompt(
+        from backend import control as control_mod
+        system_prompt = control_mod.OPERATOR_NOTE + build_prompt(
             self.meta,
             distfile_names,
             container_arch=container_arch,
@@ -171,6 +188,18 @@ class Solver:
 
         model = resolve_model(self.model_spec, self.settings)
         model_settings = resolve_model_settings(self.model_spec)
+        # Model-layer refusal router: wrap API-path models so a refusal routes
+        # to the uncensored fallback transparently (full history preserved).
+        fallback_spec = getattr(self.settings, "refusal_fallback_spec", "")
+        if (
+            fallback_spec
+            and fallback_spec != self.model_spec
+            and provider_from_spec(fallback_spec) not in ("claude-sdk", "codex")
+        ):
+            from backend.agents.routing_model import FallbackRoutingModel
+            model = FallbackRoutingModel(
+                model, resolve_model(fallback_spec, self.settings), label=fallback_spec
+            )
         raw_toolset = _build_toolset(self.deps)
         toolset = TracingToolset(
             wrapped=raw_toolset,
@@ -188,7 +217,7 @@ class Solver:
             output_type=FlagFound,
         )
 
-        self.tracer.event("start", challenge=self.meta.name, model=self.model_id)
+        self.tracer.start(self.meta, self.model_id)
         logger.info(f"[{self.agent_name}] Solver started")
 
     async def run_until_done_or_gave_up(self) -> SolverResult:
@@ -197,13 +226,26 @@ class Solver:
             await self.start()
         assert self._agent is not None
 
+        # The operator may have paused, switched or ended the agent between turns.
+        if self.control and (stop := self.control.stop_reason()):
+            return self._result({"paused": PAUSED, "switch": SWITCH, "ended": ENDED}[stop])
+
         t0 = time.monotonic()
         steps_before = self._step_count[0]
+
+        if self._handoff_brief:
+            prompt = self._handoff_brief
+            self._handoff_brief = None
+        else:
+            prompt = "Solve this CTF challenge." if not self._messages else "Continue solving."
+        if self.control:
+            prompt = self.control.lead_in(prompt)
+            self.control.busy = True
 
         try:
             from pydantic_ai.usage import UsageLimits
             result = await self._agent.run(
-                "Solve this CTF challenge." if not self._messages else "Continue solving.",
+                prompt,
                 deps=self.deps,
                 message_history=self._messages if self._messages else None,
                 usage_limits=UsageLimits(request_limit=None),
@@ -254,15 +296,36 @@ class Solver:
 
             if self._confirmed and self._flag:
                 return self._result(FLAG_FOUND)
+            if self.control and (stop := self.control.stop_reason()):
+                return self._result({"paused": PAUSED, "switch": SWITCH, "ended": ENDED}[stop])
+            if self.handoff_to:
+                return self._result(SWITCH)
             return self._result(GAVE_UP)
 
         except asyncio.CancelledError:
+            if self.control and (stop := self.control.stop_reason()):
+                return self._result({"paused": PAUSED, "switch": SWITCH, "ended": ENDED}[stop])
             return self._result(CANCELLED)
         except Exception as e:
             logger.error(f"[{self.agent_name}] Error: {e}", exc_info=True)
             self._findings = f"Error: {e}"
             self.tracer.event("error", error=str(e))
             return self._result(ERROR)
+        finally:
+            if self.control:
+                self.control.busy = False
+
+    def hand_task(self, text: str) -> None:
+        """Set the first prompt for a model taking the challenge over (notes on the work so far)."""
+        self._handoff_brief = text
+
+    async def interrupt(self) -> None:
+        """No clean mid-run interrupt for the API agent; the operator's action lands after the turn."""
+        return None
+
+    async def steer(self) -> None:
+        """No mid-turn steer; the message waits and leads the next turn."""
+        raise NotImplementedError
 
     def bump(self, insights: str) -> None:
         """Inject insights from siblings and prepare to resume."""
@@ -287,7 +350,9 @@ class Solver:
     def _result(self, status: str, run_steps: int | None = None, run_cost: float | None = None) -> SolverResult:
         agent_usage = self.cost_tracker.by_agent.get(self.agent_name)
         cost = agent_usage.cost_usd if agent_usage else 0.0
-        self.tracer.event("finish", status=status, flag=self._flag, confirmed=self._confirmed, cost_usd=round(cost, 4))
+        # PAUSED and SWITCH are between turns, not an end, so no `finish`.
+        if status not in (PAUSED, SWITCH):
+            self.tracer.event("finish", status=status, flag=self._flag, confirmed=self._confirmed, cost_usd=round(cost, 4))
         return SolverResult(
             flag=self._flag,
             status=status,

@@ -14,9 +14,13 @@ from typing import Any
 
 import aiodocker
 
+from backend.tracing import process_alive, process_stamp
+
 logger = logging.getLogger(__name__)
 
 CONTAINER_LABEL = "ctf-agent"
+OWNER_LABEL = "ctf-agent-owner"  # the pid:ticks of the process that started this container
+OWNER = process_stamp()
 
 # Concurrency control
 _start_semaphore: asyncio.Semaphore | None = None
@@ -47,7 +51,12 @@ async def _track_stop() -> None:
 
 
 async def cleanup_orphan_containers() -> None:
-    """Kill any leftover ctf-agent containers from a previous run."""
+    """Delete only this project's containers whose owner process has ended.
+
+    Several solves can run at once, each its own process. A container is deleted only
+    when the process that started it is gone (or it predates owner labels), so one run
+    never tears down a container another live run is using.
+    """
     try:
         docker = aiodocker.Docker()
         try:
@@ -55,13 +64,19 @@ async def cleanup_orphan_containers() -> None:
                 all=True,
                 filters={"label": [CONTAINER_LABEL]},
             )
+            removed = 0
             for c in containers:
                 try:
+                    labels = ((await c.show()).get("Config") or {}).get("Labels") or {}
+                    owner = labels.get(OWNER_LABEL, "")
+                    if owner and process_alive(owner):
+                        continue  # a live run owns it
                     await c.delete(force=True)
+                    removed += 1
                 except Exception:
                     pass
-            if containers:
-                logger.info("Cleaned up %d orphan container(s)", len(containers))
+            if removed:
+                logger.info("Cleaned up %d orphan container(s)", removed)
         finally:
             await docker.close()
     except Exception as e:
@@ -82,6 +97,7 @@ class DockerSandbox:
     image: str
     challenge_dir: str
     memory_limit: str = "16g"
+    cpus: float = 2.0
     workspace_dir: str = ""
     _container: Any = field(default=None, repr=False)
     _docker: Any = field(default=None, repr=False)
@@ -128,7 +144,7 @@ class DockerSandbox:
                 "Cmd": ["sleep", "infinity"],
                 "WorkingDir": "/challenge",
                 "Tty": False,
-                "Labels": {CONTAINER_LABEL: "true"},
+                "Labels": {CONTAINER_LABEL: "true", OWNER_LABEL: OWNER},
                 "HostConfig": {
                     "Binds": binds,
                     "ExtraHosts": ["host.docker.internal:host-gateway"],
@@ -136,7 +152,7 @@ class DockerSandbox:
                     "SecurityOpt": ["seccomp=unconfined"],
                     "Devices": [{"PathOnHost": "/dev/loop-control", "PathInContainer": "/dev/loop-control", "CgroupPermissions": "rwm"}],
                     "Memory": self._parse_memory_limit(),
-                    "NanoCpus": int(2 * 1e9),
+                    "NanoCpus": int(self.cpus * 1e9),
                 },
             }
 

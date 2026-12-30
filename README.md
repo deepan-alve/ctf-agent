@@ -76,6 +76,53 @@ uv run ctf-solve \
   -v
 ```
 
+## Dashboard
+
+```bash
+# Watch the agents live, or look back at old runs. Reads logs/, challenges/ and writeups/.
+uv run ctf-dash
+
+# See every page with a simulated CTF. Costs nothing and touches none of your files.
+uv run ctf-dash --demo
+```
+
+Open http://127.0.0.1:8008. Use `--port` for another port and `--logs` for another trace folder.
+
+| Page | What it answers |
+|------|-----------------|
+| Overview | How much is solved, who is working, what they are doing now, tokens and cost |
+| Agents | Every agent, live. Open one for its **harness page**: watch the conversation (model text, tool calls and output, your messages), and control it — message it, pause or stop it, or switch its model. **New agent** starts a fresh solve on a challenge. |
+| Challenges | Who is on it, how the race went, the last commands, the notes they shared |
+| Flags | Every flag found, who found it, what the platform said, and what is still missing |
+| Writeups | How each solve was done |
+| Sites | Which CTFs are saved, your score there, which challenges are open. Add a site and download its files here |
+| System | Is Docker ready, what each container uses, how much of the Claude and ChatGPT plans is left, tokens and cost per model |
+
+Press `Ctrl+K` or `/` to jump to any challenge, agent or flag. Colour always means a state: blue is
+working, amber is waiting or not accepted yet, green is accepted, red is rejected or failed.
+
+A saved site needs no more flags. Its id is on its page:
+
+```bash
+uv run ctf-solve --site my-ctf
+```
+
+Only CTFd sites can be saved. They live in `~/.config/ctf-agent/sites.json`, which only you can read
+(`CTF_SITES_FILE` names another file). The page can store a token or password but never shows it again.
+Files go to `challenges/<site id>/`. The dashboard answers only to this computer.
+
+ChatGPT says how much of the plan is left at any time. Claude says it only along with a reply, so the
+number comes from the last run, or from the button on the System page, which sends Haiku one tiny prompt.
+
+The previous single page is still at `/v1`.
+
+Tests need no extra packages:
+
+```bash
+uv run python -m unittest discover tests
+node --test tests/test_pages.mjs
+```
+
 ## Coordinator Backends
 
 ```bash

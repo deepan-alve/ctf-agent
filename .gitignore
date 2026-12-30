@@ -22,6 +22,8 @@ build/
 uv.lock
 
 # Runtime
+*.db
+writeups/
 workspace/
 codex-schema-*/
 .claude/scheduled_tasks.lock

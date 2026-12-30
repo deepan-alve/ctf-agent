@@ -6,12 +6,18 @@ import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 logger = logging.getLogger(__name__)
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36"
+
+
+def file_name(raw_url: str) -> str:
+    """The name a challenge file gets on disk."""
+    return urlparse(raw_url).path.rstrip("/").rsplit("/", 1)[-1] or "file"
 
 
 @dataclass
@@ -166,14 +172,19 @@ class CTFdClient:
         for stub in data.get("data", []):
             if stub.get("type") == "hidden":
                 continue
-            detail = await self._get(f"/challenges/{stub['id']}")
-            challenges.append(detail["data"])
+            challenges.append(await self.fetch_challenge(stub["id"]))
         return challenges
+
+    async def fetch_challenge(self, challenge_id: int) -> dict[str, Any]:
+        return (await self._get(f"/challenges/{challenge_id}"))["data"]
+
+    async def whoami(self) -> dict[str, Any]:
+        """The signed-in user: name, score, place and team."""
+        return (await self._get("/users/me")).get("data") or {}
 
     async def fetch_solved_names(self) -> set[str]:
         try:
-            me = await self._get("/users/me")
-            user_data = me.get("data", {})
+            user_data = await self.whoami()
             # Use team solves if on a team, otherwise user solves
             team_id = user_data.get("team_id")
             if team_id:
@@ -198,7 +209,6 @@ class CTFdClient:
         Returns the challenge directory path.
         """
         from pathlib import Path
-        from urllib.parse import urlparse
 
         import yaml
 
@@ -218,8 +228,7 @@ class CTFdClient:
             dist_dir = ch_dir / "distfiles"
             dist_dir.mkdir(exist_ok=True)
             url = raw_url if raw_url.startswith("http") else f"{self.base_url.rstrip('/')}/{raw_url.lstrip('/')}"
-            url_path = urlparse(url).path
-            fname = url_path.rstrip("/").rsplit("/", 1)[-1] or "file"
+            fname = file_name(url)
             dest = dist_dir / fname
             if not dest.exists():
                 try:
@@ -269,6 +278,9 @@ class CTFdClient:
         )
 
         return str(ch_dir)
+
+    def supports_polling(self) -> bool:
+        return True
 
     async def close(self) -> None:
         if self._client:

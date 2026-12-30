@@ -30,4 +30,26 @@ class Settings(BaseSettings):
     max_attempts_per_challenge: int = 3
     container_memory_limit: str = "16g"
 
+    # Resource governor (sizes container concurrency + limits to the host)
+    ram_reserve_fraction: float = 0.7
+    core_reserve: int = 2
+    per_container_ram_gb: int = 4
+    container_cpus: float = 2.0
+    max_concurrent_cap: int = 10
+
+    # DeepSeek / uncensored host for the refusal router
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = ""
+    refusal_fallback_spec: str = ""  # e.g. "deepseek/deepseek-chat"; empty disables handoff
+
+    # Platform selection (ctfd = full/polling; htb, web = submit-only; local = offline)
+    platform: str = "ctfd"
+    htb_base_url: str = "https://ctf.hackthebox.com"
+    htb_token: str = ""
+    web_submit_url: str = ""
+    web_flag_field: str = "flag"
+    web_challenge_field: str = ""
+    web_success_regex: str = "correct|solved|accepted"
+    web_headers_json: str = ""
+
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}

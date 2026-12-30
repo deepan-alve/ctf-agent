@@ -19,6 +19,7 @@ PROVIDER_MAP: dict[str, str] = {
     "zen": "openai",
     "codex": "openai",
     "google": "google",
+    "deepseek": "deepseek",
 }
 
 # Fallback pricing for models not in genai-prices (per 1M tokens, USD)
@@ -32,6 +33,32 @@ FALLBACK_PRICING: dict[str, dict[str, float]] = {
         "input": 5.00,
         "cached_input": 0.50,
         "output": 25.00,
+    },
+    "claude-opus-5-6": {
+        "input": 5.00,
+        "cached_input": 0.50,
+        "output": 25.00,
+    },
+    "claude-haiku-5-5": {
+        "input": 1.00,
+        "cached_input": 0.10,
+        "output": 5.00,
+    },
+    "gpt-6.3-astra": {
+        "input": 2.50,
+        "cached_input": 0.25,
+        "output": 15.00,
+    },
+    "gpt-6-luna": {
+        "input": 0.75,
+        "cached_input": 0.075,
+        "output": 4.50,
+    },
+    # DeepSeek V4.1-Flash uncensored host (api.openuncensored.com), per its /models list.
+    "deepseek-v4.1-flash-1214-uncensored": {
+        "input": 0.33,
+        "cached_input": 0.33,
+        "output": 1.32,
     },
     "gpt-5.4-mini": {
         "input": 0.75,

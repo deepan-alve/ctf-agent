@@ -1,0 +1,44 @@
+/* One place for every value. Greys are neutral. Colour means something or it is not there. */
+@font-face { font-family: "Hanken Grotesk"; src: url(../fonts/hanken-grotesk.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(../fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+
+  --ground: #131314;
+  --panel: #19191a;
+  --card: #202021;
+  --raised: #28282a;
+  --pressed: #313134;
+  --line: #29292b;
+  --line-2: #3b3b3f;
+
+  --ink: #f1f1f2;
+  --ink-2: #b9b9be;
+  --ink-3: #929298;
+
+  /* The brand: logo, main button, the score line. Never a ground. */
+  --mulberry: #b23a5b;
+  --mulberry-ink: #e0708f;
+
+  /* State. Always beside a word or an icon, never alone. */
+  --blue: #7db0ff;   --blue-bg: rgb(94 153 255 / 15%);
+  --amber: #e8b563;  --amber-bg: rgb(232 170 74 / 14%);
+  --green: #6cc896;  --green-bg: rgb(76 190 130 / 14%);
+  --red: #f28b8b;    --red-bg: rgb(240 100 100 / 14%);
+  --grey-bg: rgb(255 255 255 / 6%);
+
+  /* Makers, in their own colours. */
+  --claude: #d97757; --openai: #e4e4e7; --deepseek: #6c8cff; --gemini: #5aa2f0; --other: #8a8a90;
+
+  --sans: "Hanken Grotesk", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --t-xs: 0.75rem; --t-s: 0.8125rem; --t-m: 0.875rem; --t-l: 1rem; --t-num: 1.75rem;
+
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px;
+  --r-s: 6px; --r-m: 8px; --r-l: 12px; --r-xl: 16px;
+  --gutter: 20px;
+  --edge: inset 0 1px 0 rgb(255 255 255 / 3.5%);
+  --ease: cubic-bezier(0.25, 1, 0.5, 1);
+}
+@media (max-width: 860px) { :root { --gutter: 16px; } }

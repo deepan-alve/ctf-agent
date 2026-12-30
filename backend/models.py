@@ -2,45 +2,52 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-import boto3
-from pydantic_ai.models import Model
-from pydantic_ai.models.bedrock import BedrockConverseModel, BedrockModelSettings
-from pydantic_ai.models.google import GoogleModel, GoogleModelSettings
-from pydantic_ai.models.openai import OpenAIModel, OpenAIModelSettings
-from pydantic_ai.providers.bedrock import BedrockProvider
-from pydantic_ai.providers.google import GoogleProvider
-from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.settings import ModelSettings
+# boto3 and pydantic_ai (and their heavy transitive deps) are imported lazily inside
+# resolve_model / resolve_model_settings, so the dashboard and the team hub can use the
+# light string helpers below without pulling in the whole model stack.
 
 if TYPE_CHECKING:
+    from pydantic_ai.models import Model
+    from pydantic_ai.settings import ModelSettings
+
     from backend.config import Settings
 
-# Default model specs — claude-sdk and codex providers use the new solver backends
+# Default model specs. claude-sdk and codex providers use the new solver backends.
+# Claude and GPT race on the subscription plans; DeepSeek is the specialist that
+# steps in (on a refusal, or when the operator or a model hands a challenge to it),
+# so it is reached on demand, not run on every challenge.
 DEFAULT_MODELS: list[str] = [
-    "claude-sdk/claude-opus-4-6/medium",
-    "claude-sdk/claude-opus-4-6/max",
-    "codex/gpt-5.4",
-    "codex/gpt-5.4-mini",
-    "codex/gpt-5.3-codex",
+    "claude-sdk/claude-opus-5-6/medium",
+    "claude-sdk/claude-opus-5-6/max",
+    "codex/gpt-6.3-astra",
+    "codex/gpt-6-luna",
 ]
 
 # Context window sizes (tokens)
 CONTEXT_WINDOWS: dict[str, int] = {
     "us.anthropic.claude-opus-4-6-v1": 1_000_000,
     "claude-opus-4-6": 1_000_000,
+    "claude-opus-5-6": 1_000_000,
+    "claude-haiku-5-5": 1_000_000,
+    "gpt-6.3-astra": 1_000_000,
+    "gpt-6-luna": 400_000,
     "gpt-5.4": 1_000_000,
     "gpt-5.4-mini": 400_000,
     "gpt-5.3-codex": 1_000_000,
     "gpt-5.3-codex-spark": 128_000,
     "gemini-3-flash-preview": 1_000_000,
+    "deepseek-v4.1-flash-1214-uncensored": 1_000_000,
 }
 
 # Models that support vision
 VISION_MODELS: set[str] = {
     "us.anthropic.claude-opus-4-6-v1",
     "claude-opus-4-6",
+    "claude-opus-5-6",
+    "gpt-6.3-astra",
+    "gpt-6-luna",
     "gpt-5.4",
     "gpt-5.4-mini",
     "gemini-3-flash-preview",
@@ -49,6 +56,14 @@ VISION_MODELS: set[str] = {
 
 def resolve_model(spec: str, settings: Settings) -> Model:
     """Resolve a 'provider/model_id' spec to a Pydantic AI Model."""
+    import boto3
+    from pydantic_ai.models.bedrock import BedrockConverseModel
+    from pydantic_ai.models.google import GoogleModel
+    from pydantic_ai.models.openai import OpenAIModel
+    from pydantic_ai.providers.bedrock import BedrockProvider
+    from pydantic_ai.providers.google import GoogleProvider
+    from pydantic_ai.providers.openai import OpenAIProvider
+
     provider = provider_from_spec(spec)
     model_id = model_id_from_spec(spec)
     match provider:
@@ -89,6 +104,14 @@ def resolve_model(spec: str, settings: Settings) -> Model:
                 model_id,
                 provider=GoogleProvider(api_key=settings.gemini_api_key),
             )
+        case "deepseek":
+            return OpenAIModel(
+                model_id,
+                provider=OpenAIProvider(
+                    base_url=settings.deepseek_base_url,
+                    api_key=settings.deepseek_api_key,
+                ),
+            )
         case "claude-sdk" | "codex":
             raise ValueError(
                 f"Provider '{provider}' uses its own solver backend, not Pydantic AI. "
@@ -100,6 +123,11 @@ def resolve_model(spec: str, settings: Settings) -> Model:
 
 def resolve_model_settings(spec: str) -> ModelSettings:
     """Get provider-specific model settings with caching enabled."""
+    from pydantic_ai.models.bedrock import BedrockModelSettings
+    from pydantic_ai.models.google import GoogleModelSettings
+    from pydantic_ai.models.openai import OpenAIModelSettings
+    from pydantic_ai.settings import ModelSettings
+
     provider = spec.split("/", 1)[0]
     match provider:
         case "bedrock":
@@ -109,8 +137,8 @@ def resolve_model_settings(spec: str) -> ModelSettings:
                 bedrock_cache_tool_definitions=True,
                 bedrock_cache_messages=True,
             )
-        case "azure" | "zen":
-            # Azure/Zen use OpenAI chat completions — server-side prompt caching
+        case "azure" | "zen" | "deepseek":
+            # Azure/Zen/DeepSeek use OpenAI chat completions — server-side prompt caching
             # is automatic, no explicit config needed. Set max_tokens to avoid
             # reserving the full context window.
             return OpenAIModelSettings(
@@ -142,7 +170,7 @@ def provider_from_spec(spec: str) -> str:
 def effort_from_spec(spec: str) -> str | None:
     """Extract effort level from a spec like 'claude-sdk/claude-opus-4-6/max'."""
     parts = spec.split("/")
-    if len(parts) >= 3 and parts[2] in ("low", "medium", "high", "max"):
+    if len(parts) >= 3 and parts[2] in ("low", "medium", "high", "xhigh", "max"):
         return parts[2]
     return None
 

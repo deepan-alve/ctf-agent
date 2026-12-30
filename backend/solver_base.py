@@ -11,6 +11,10 @@ GAVE_UP = "gave_up"
 CANCELLED = "cancelled"
 ERROR = "error"
 QUOTA_ERROR = "quota_error"
+REFUSAL = "refusal"  # model declined on policy grounds — hand off to the uncensored fallback
+PAUSED = "paused"    # the operator stopped the turn; the agent waits for them
+SWITCH = "switch"    # hand this challenge to another model (operator picked it, or a model asked)
+ENDED = "ended"      # the operator ended this agent
 
 # Flag confirmation markers from CTFd
 CORRECT_MARKERS = ("CORRECT", "ALREADY SOLVED")

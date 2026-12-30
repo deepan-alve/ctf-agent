@@ -5,6 +5,7 @@ import logging
 from dataclasses import dataclass, field
 
 from backend.ctfd import CTFdClient
+from backend.tracing import write_board
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ class CTFdPoller:
             stubs = await self.ctfd.fetch_challenge_stubs()
             self._known_challenges = {ch["name"] for ch in stubs}
             self._known_solved = await self.ctfd.fetch_solved_names()
+            write_board(stubs, self._known_solved, site=getattr(self.ctfd, "base_url", ""))
         except Exception as e:
             logger.warning("Initial poll error: %s", e)
 
@@ -115,6 +117,7 @@ class CTFdPoller:
 
             self._known_challenges = current_names
             self._known_solved = current_solved
+            write_board(stubs, current_solved, site=getattr(self.ctfd, "base_url", ""))
 
         except Exception as e:
             logger.warning(f"Poll error: {e}")

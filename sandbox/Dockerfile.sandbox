@@ -57,7 +57,7 @@ RUN apt-get update && apt-get install -y curl gnupg2 \
     || echo "Podman install failed (non-fatal) — nested containers will not be available"
 
 # ── radare2 ───────────────────────────────────────────────────────────────────
-RUN git clone --depth=1 https://github.com/radareorg/radare2 /tmp/r2 \
+RUN git clone --depth=1 --branch 6.2.6 https://github.com/radareorg/radare2 /tmp/r2 \
     && cd /tmp/r2 && bash sys/install.sh --install \
     && ldconfig \
     && r2 -v \
@@ -70,7 +70,8 @@ RUN git clone --depth=1 https://github.com/keeganryan/flatter /tmp/flatter \
     && cmake --build /tmp/flatter/build -j$(nproc) \
     && cmake --install /tmp/flatter/build \
     && ldconfig \
-    && rm -rf /tmp/flatter
+    && rm -rf /tmp/flatter \
+    || echo "flatter build failed (non-fatal) — lattice reduction unavailable"
 
 # ── uv (fast Python package manager) ─────────────────────────────────────────
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -85,7 +86,8 @@ RUN apt-get update && apt-get install -y libmhash-dev libmcrypt-dev libjpeg-dev 
     && git clone --depth=1 https://github.com/RickdeJager/stegseek /tmp/stegseek \
     && cmake -S /tmp/stegseek -B /tmp/stegseek/build \
     && cmake --build /tmp/stegseek/build --target install \
-    && rm -rf /tmp/stegseek
+    && rm -rf /tmp/stegseek \
+    || echo "stegseek build failed (non-fatal)"
 
 # ── Python CTF libraries (system python3) ────────────────────────────────────
 RUN pip3 install --no-cache-dir --upgrade pip setuptools wheel
@@ -122,7 +124,8 @@ RUN git clone --depth=1 https://github.com/RsaCtfTool/RsaCtfTool /opt/RsaCtfTool
 
 # ── CADO-NFS (Number Field Sieve — large integer factoring + DLP) ─────────────
 RUN git clone --depth=1 https://gitlab.inria.fr/cado-nfs/cado-nfs.git /opt/cado-nfs \
-    && cd /opt/cado-nfs && make -j$(nproc)
+    && cd /opt/cado-nfs && make -j$(nproc) \
+    || echo "cado-nfs build failed (non-fatal) — NFS factoring unavailable"
 RUN printf '#!/bin/bash\n\
 BUILD_PARENT=/opt/cado-nfs/build\n\
 H=$(hostname)\n\
@@ -132,6 +135,62 @@ if [ ! -d "$BUILD_PARENT/$H" ]; then\n\
 fi\n\
 exec python3 /opt/cado-nfs/cado-nfs.py "$@"\n' > /usr/local/bin/cado-nfs \
     && chmod +x /usr/local/bin/cado-nfs
+
+# ── More tools: network, web, pwn, documents, archives ───────────────────────
+RUN apt-get update && apt-get install -y \
+    socat ncat tmux tshark tcpdump libpcap-dev \
+    sqlmap ffuf gobuster hydra php-cli redis-tools default-mysql-client postgresql-client \
+    gdbserver gdb-multiarch patchelf nasm musl-tools qemu-user-static upx-ucl \
+    poppler-utils qpdf zbar-tools outguess multimon-ng scalpel \
+    p7zip-full p7zip-rar unrar fcrackzip apktool openjdk-21-jdk-headless \
+    && rm -rf /var/lib/apt/lists/*
+RUN gem install one_gadget seccomp-tools
+RUN pip3 install --no-cache-dir \
+    ropper keystone-engine scapy dpkt opencv-python-headless pyzbar owiener ecdsa \
+    oletools uncompyle6 decompyle3 flask-unsign beautifulsoup4
+
+# ── Ghidra (pyghidra needs it) and jadx ──────────────────────────────────────
+ENV GHIDRA_INSTALL_DIR=/opt/ghidra
+RUN curl -fsSL -o /tmp/ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip \
+    && echo "2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67  /tmp/ghidra.zip" | sha256sum -c - \
+    && unzip -q /tmp/ghidra.zip -d /opt && mv /opt/ghidra_* /opt/ghidra \
+    && rm -rf /tmp/ghidra.zip /opt/ghidra/docs /opt/ghidra/Extensions/Eclipse \
+    && ln -s /opt/ghidra/support/analyzeHeadless /usr/local/bin/analyzeHeadless
+RUN curl -fsSL -o /tmp/jadx.zip https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip \
+    && echo "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3  /tmp/jadx.zip" | sha256sum -c - \
+    && unzip -q /tmp/jadx.zip -d /opt/jadx && ln -s /opt/jadx/bin/jadx /usr/local/bin/jadx && rm /tmp/jadx.zip
+
+# ── Node.js ──────────────────────────────────────────────────────────────────
+RUN V=v24.24.0 && A=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/') && cd /tmp \
+    && curl -fsSLO https://nodejs.org/dist/$V/node-$V-linux-$A.tar.xz \
+    && curl -fsSL https://nodejs.org/dist/$V/SHASUMS256.txt | grep "node-$V-linux-$A.tar.xz" | sha256sum -c - \
+    && tar -xJf node-$V-linux-$A.tar.xz -C /usr/local --strip-components=1 && rm node-$V-linux-$A.tar.xz
+
+# ── John the Ripper (jumbo: zip2john, rar2john, pdf2john, ssh2john ...) ──────
+RUN git clone --depth=1 https://github.com/openwall/john /opt/john \
+    && cd /opt/john/src && ./configure && make -s clean && make -sj$(nproc) && rm -rf /opt/john/.git
+ENV PATH="$PATH:/opt/john/run"
+
+# ── pycdc (decompiles newer Python bytecode) ─────────────────────────────────
+RUN git clone --depth=1 https://github.com/zrax/pycdc /tmp/pycdc \
+    && cmake -S /tmp/pycdc -B /tmp/pycdc/build -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/pycdc/build -j$(nproc) \
+    && cp /tmp/pycdc/build/pycdc /tmp/pycdc/build/pycdas /usr/local/bin/ && rm -rf /tmp/pycdc
+
+# ── Wordlists ────────────────────────────────────────────────────────────────
+RUN mkdir -p /usr/share/wordlists && cd /usr/share/wordlists \
+    && L=https://raw.githubusercontent.com/danielmiessler/SecLists/master \
+    && curl -fsSL $L/Passwords/Leaked-Databases/rockyou.txt.tar.gz | tar -xz \
+    && curl -fsSLO $L/Discovery/Web-Content/common.txt \
+    && curl -fsSLO $L/Discovery/Web-Content/raft-medium-directories.txt \
+    && curl -fsSLO $L/Discovery/Web-Content/raft-medium-files.txt
+
+# ── JDK 25 for Ghidra 12.2 (it requires java >= 25; apt only ships 21) ───────
+RUN A=$(uname -m | sed 's/x86_64/x64/') \
+    && curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/25/ga/linux/$A/jdk/hotspot/normal/eclipse" \
+    && mkdir -p /opt/jdk25 && tar -xzf /tmp/jdk.tar.gz -C /opt/jdk25 --strip-components=1 && rm /tmp/jdk.tar.gz \
+    && /opt/jdk25/bin/java -version
+ENV JAVA_HOME=/opt/jdk25
+ENV PATH="/opt/jdk25/bin:$PATH"
 
 # ── Tools reference ──────────────────────────────────────────────────────────
 COPY sandbox/sandbox-tools.txt /tools.txt
