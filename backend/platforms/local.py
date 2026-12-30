@@ -44,7 +44,14 @@ class LocalPlatform:
                 data = yaml.safe_load(meta.read_text()) or {}
             except Exception:
                 continue
-            if data.get("name") == challenge_name and data.get("flag"):
+            if data.get("name") != challenge_name:
+                continue
+            # A host-only sidecar keeps the answer out of the container (metadata.yml is
+            # mounted into the sandbox, flag.txt is not), so local benchmarking is honest.
+            side = meta.parent / "flag.txt"
+            if side.exists():
+                return side.read_text().strip()
+            if data.get("flag"):
                 return str(data["flag"]).strip()
         return None
 

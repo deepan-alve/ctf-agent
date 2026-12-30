@@ -243,9 +243,12 @@ class CodexSolver:
             "cwd": "/challenge",
             "approvalPolicy": "on-request",
             "sandbox": "read-only",
-            "serviceTier": "flex",
             "dynamicTools": SANDBOX_TOOLS,
         }
+        # The cheaper "flex" tier only exists for GPT-5; GPT-6 rejects it. Omit it
+        # elsewhere and let the account's default tier apply.
+        if self.model_id.startswith("gpt-5"):
+            thread_params["serviceTier"] = "flex"
         # Reasoning effort for models that support it
         reasoning = REASONING_EFFORT.get(self.model_id)
         if reasoning:

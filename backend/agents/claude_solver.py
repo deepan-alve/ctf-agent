@@ -169,8 +169,10 @@ class ClaudeSolver:
             if tool_name == "Bash":
                 command = tool_input.get("command", "")
 
-                # Intercept submit_flag commands — handle submission directly
-                flag_match = re.search(r"submit_flag\s+['\"]?(.+?)['\"]?\s*$", command.strip())
+                # Intercept submit_flag commands, handling submission directly.
+                # Anchor at the start so a heredoc or comment that merely mentions
+                # "submit_flag" is not mistaken for a real submission.
+                flag_match = re.match(r"submit_flag\s+['\"]?(.+?)['\"]?\s*$", command.strip())
                 if flag_match:
                     flag_val = flag_match.group(1).strip()
                     if self.no_submit:
