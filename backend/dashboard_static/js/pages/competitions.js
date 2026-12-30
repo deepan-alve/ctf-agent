@@ -3,18 +3,32 @@ import { byState, count, plural, when } from "../format.js";
 import { Empty, Icon, Kind, StateIcon, Status, Who } from "../parts.js";
 import { url, useJson } from "../store.js";
 
-/** Pull a writeup's markdown and save it as a file, without leaving the page. */
+/** Save a Blob as a file without leaving the page (the SPA router ignores this). */
+function save(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/** Pull a writeup's markdown and save it. */
 async function downloadWriteup(name) {
   try {
     const r = await fetch(`/api/writeups/${encodeURIComponent(name)}`);
     if (!r.ok) return;
-    const { text } = await r.json();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
-    a.download = `${name}.md`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    save(new Blob([(await r.json()).text], { type: "text/markdown" }), `${name}.md`);
   } catch { /* the offline banner already says the server is gone */ }
+}
+
+/** Download a whole competition as a shareable zip (summary, writeups, briefs). */
+async function exportCompetition(name, setBusy) {
+  setBusy(true);
+  try {
+    const r = await fetch(`/api/competitions/${encodeURIComponent(name)}/export`);
+    if (r.ok) save(await r.blob(), `${name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}.zip`);
+  } catch { /* offline banner covers it */ }
+  setBusy(false);
 }
 
 const Writeup = ({ wu }) => wu
@@ -43,6 +57,7 @@ const CategoryFolder = ({ cat, items, wuOf, now }) => {
 
 /** A competition folder: its categories, with a solved/total and points tally. */
 const Competition = ({ name, cats, wuOf, now }) => {
+  const [busy, setBusy] = useState(false);
   const all = Object.values(cats).flat();
   const solved = all.filter((c) => c.state === "accepted");
   const pts = solved.reduce((n, c) => n + c.value, 0), total = all.reduce((n, c) => n + c.value, 0);
@@ -52,7 +67,10 @@ const Competition = ({ name, cats, wuOf, now }) => {
       el.span({ class: "nm" }, name),
       el.span({ class: "tally" }, `${solved.length}/${all.length} solved`),
       pts > 0 && el.span({ class: "pts won" }, `${count(pts)}${total ? `/${count(total)}` : ""} pts`),
-      active && el.span({ class: "live" }, "live")),
+      active && el.span({ class: "live" }, "live"),
+      el.button({ class: "btn tiny export", type: "button", title: "Download this competition as a zip to share",
+        disabled: busy, onClick: (e) => { e.preventDefault(); e.stopPropagation(); exportCompetition(name, setBusy); } },
+        h(Icon, { name: "download", size: 13 }), busy ? "..." : "Export")),
     el.div({ class: "cats" }, Object.keys(cats).sort().map((cat) => h(CategoryFolder, { key: cat, cat, items: cats[cat], wuOf, now }))));
 };
 

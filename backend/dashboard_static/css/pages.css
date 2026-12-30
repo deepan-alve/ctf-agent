@@ -317,3 +317,5 @@
   .hrow .flagtext, .hrow .ago { display: none; }
   .competitions .head .tabs { margin-inline-start: 0; width: 100%; }
 }
+
+.folder > summary .export { margin-inline-start: 6px; flex: none; }

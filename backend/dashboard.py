@@ -14,11 +14,15 @@ Env:  CTF_LOGS_DIR (default logs/), CTF_DASH_PORT (default 8008)
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
+import time
+import zipfile
 from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any
@@ -203,6 +207,16 @@ def create_app(fleet: Fleet, sites: Sites, limits: Limits, dock: Any, demo: bool
             raise HTTPException(404, "No such writeup")
         return JSONResponse({"name": name, "text": text})
 
+    @app.get("/api/competitions/{name}/export")
+    def api_export(name: str) -> Response:
+        """A shareable zip of one competition: a summary, its writeups and challenge briefs."""
+        body = _export_zip(fleet, name)
+        if body is None:
+            raise HTTPException(404, "No such competition")
+        fname = (_slug(name) or "competition") + ".zip"
+        return Response(body, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
     # The previous single-page dashboard, kept at /v1 with the two calls it makes.
     @app.get("/api/runs")
     def api_runs() -> Response:
@@ -241,6 +255,51 @@ def create_app(fleet: Fleet, sites: Sites, limits: Limits, dock: Any, demo: bool
         })
 
     return app
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", (s or "").lower())).strip("-")
+
+
+def _export_zip(fleet: Fleet, competition: str) -> bytes | None:
+    """Build a shareable zip for one competition: a summary, its writeups, challenge briefs."""
+    state = fleet.state()
+    chals = [c for c in state["challenges"] if (c.get("competition") or "Local") == competition]
+    if not chals:
+        return None
+    newest: dict[str, str] = {}
+    for w in fleet.writeup_list():
+        newest.setdefault(w["title"], w["name"])  # the list is newest-first
+    solved = [c for c in chals if c["state"] == "accepted"]
+    lines = [
+        f"# {competition}", "",
+        f"- Solved: {len(solved)} / {len(chals)}",
+        f"- Points: {sum(c['value'] for c in solved)} / {sum(c['value'] for c in chals)}",
+        f"- Exported: {time.strftime('%Y-%m-%d %H:%M')}", "",
+        "| Challenge | Category | Status | Points | Flag | Solved by |",
+        "|---|---|---|---|---|---|",
+    ]
+    for c in sorted(chals, key=lambda c: (c["category"], -c["value"], c["name"])):
+        who = (c.get("solver") or {}).get("label", "") if c["state"] == "accepted" else ""
+        lines.append(f"| {c['name']} | {c['category']} | {c['state']} | {c['value']} | {c.get('flag') or ''} | {who} |")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("summary.md", "\n".join(lines) + "\n")
+        for c in chals:
+            slug = _slug(c["name"]) or "challenge"
+            if c["state"] == "accepted" and (wu := newest.get(c["name"])):
+                text = fleet.writeup(wu)
+                if text:
+                    z.writestr(f"writeups/{slug}.md", text)
+            folder = c.get("folder")
+            if folder:
+                meta = Path(folder) / "metadata.yml"
+                if meta.exists():
+                    try:
+                        z.writestr(f"challenges/{slug}/metadata.yml", meta.read_text())
+                    except OSError:
+                        pass
+    return buf.getvalue()
 
 
 def _solve_command() -> str:
