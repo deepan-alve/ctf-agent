@@ -85,12 +85,29 @@ function Docker({ d, s, now }) {
     d.up && (d.containers.length ? h(Containers, { d, s, now }) : d.image && h(Slots, { d })));
 }
 
+/** DeepSeek is the one model billed per token, so this is the real balance to watch. */
+function Credit({ c }) {
+  const tone = c.remaining_usd < 1 ? "red" : c.remaining_usd < 2 ? "amber" : undefined;
+  const used = c.balance_usd > 0 ? 1 - c.remaining_usd / c.balance_usd : 0;
+  return el.section({ class: "card plan credit" },
+    el.header(null, h(Mark, { a: { brand: "deepseek", label: "DeepSeek" }, size: 20 }),
+      el.h3(null, "DeepSeek credit", el.span({ class: "effort" }, " pay per token")),
+      c.top_up_url && el.a({ class: "btn icon", href: c.top_up_url, target: "_blank", rel: "noopener noreferrer", title: "Top up", "aria-label": "Top up DeepSeek credit" }, h(Icon, { name: "out", size: 15 }))),
+    el.ul(null, el.li(null,
+      el.span(null, "Remaining"), el.b(null, money(c.remaining_usd)),
+      h(Gauge, { value: used, tone, label: "DeepSeek credit used" }),
+      el.span({ class: "quiet" }, `of ${money(c.balance_usd)}${c.pending_usd > 0 ? `, ${money(c.pending_usd)} pending` : ""}`),
+      tone && h(Badge, { tone, icon: "alert" }, c.remaining_usd < 1 ? "Almost out" : "Running low"))));
+}
+
 export function System({ s }) {
   const [data, again] = usePoll("/api/system?stats=1", 3000), now = useNow();
   const ask = async (maker) => { await send("POST", `/api/limits/${maker}`); await again(); };
   return el.div({ class: "page system" }, el.header({ class: "head" }, el.h1(null, "System")),
     data ? el.div({ class: "halves" }, h(Docker, { d: data.docker, s, now }),
-      el.div({ class: "stack" }, el.div({ class: "title" }, el.h2(null, "What is left on your plans")), el.div({ class: "plans" }, data.limits.map((p) => h(Plan, { key: p.maker, p, now, onAsk: ask }))), h(Models, { s }), h(Spent, { s })))
+      el.div({ class: "stack" }, el.div({ class: "title" }, el.h2(null, "What is left on your plans")),
+        el.div({ class: "plans" }, data.limits.map((p) => h(Plan, { key: p.maker, p, now, onAsk: ask }))),
+        data.credit && h(Credit, { c: data.credit }), h(Models, { s }), h(Spent, { s })))
       : el.p({ class: "none", role: "status" }, "Asking Docker."));
 }
 
@@ -100,7 +117,10 @@ export function Health() {
   if (!data) return null;
   const d = data.docker, run = d.containers.filter((c) => c.state === "running").length;
   const docker = !d.up ? ["red", "Off"] : !d.image ? ["amber", "No image"] : [undefined, run ? plural(run, "container") : "Ready"];
-  return el.a({ class: "health", href: "/system", "aria-label": "Docker and plan limits" },
+  const c = data.credit;
+  return el.a({ class: "health", href: "/system", "aria-label": "Docker, plan limits and DeepSeek credit" },
     el.span({ "data-tone": docker[0] }, h(Icon, { name: "docker", size: 15, stroke: 1.8 }), "Docker", el.b(null, docker[1])),
-    data.limits.map((p) => { const w = tightest(p); return w && el.span({ key: p.maker, "data-tone": pressure(w)[0], title: `${w.name}: ${left(w)}` }, h(Mark, { a: PLAN[p.maker], size: 15 }), PLAN[p.maker].label, el.b(null, left(w))); }));
+    data.limits.map((p) => { const w = tightest(p); return w && el.span({ key: p.maker, "data-tone": pressure(w)[0], title: `${w.name}: ${left(w)}` }, h(Mark, { a: PLAN[p.maker], size: 15 }), PLAN[p.maker].label, el.b(null, left(w))); }),
+    c && el.span({ key: "deepseek", "data-tone": c.remaining_usd < 1 ? "red" : c.remaining_usd < 2 ? "amber" : undefined, title: `DeepSeek credit: ${money(c.remaining_usd)} of ${money(c.balance_usd)} left` },
+      h(Mark, { a: { brand: "deepseek", label: "DeepSeek" }, size: 15 }), "DeepSeek", el.b(null, money(c.remaining_usd))));
 }

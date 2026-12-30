@@ -38,7 +38,7 @@ from backend.config import Settings
 from backend.dock import Dock
 from backend.fleet import Fleet
 from backend.launch import selectable_models, start_solve
-from backend.limits import Limits
+from backend.limits import Limits, deepseek_credit
 from backend.sites import Sites, default_path
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
@@ -89,7 +89,12 @@ def create_app(fleet: Fleet, sites: Sites, limits: Limits, dock: Any, demo: bool
     async def only_this_computer(request: Request, call_next):
         if not _allowed(request):
             return JSONResponse({"detail": "Open the dashboard at 127.0.0.1 or localhost."}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        # Make the browser revalidate the JS/CSS every load (a cheap 304 when nothing
+        # changed), so a new version is never hidden behind a stale cached module.
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.get("/api/state")
     def api_state(request: Request) -> Response:
@@ -102,7 +107,8 @@ def create_app(fleet: Fleet, sites: Sites, limits: Limits, dock: Any, demo: bool
     @app.get("/api/system")
     async def api_system(stats: bool = False) -> Response:
         heard = await run_in_threadpool(fleet.limits)
-        return JSONResponse({"docker": await dock.read(stats), "limits": limits.read(heard)},
+        return JSONResponse({"docker": await dock.read(stats), "limits": limits.read(heard),
+                             "credit": await deepseek_credit(settings) if settings else None},
                             headers={"Cache-Control": "no-store"})
 
     @app.post("/api/limits/{maker}")

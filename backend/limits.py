@@ -17,9 +17,46 @@ import time
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 logger = logging.getLogger(__name__)
 
 LIMITS_FILE = "limits.json"
+
+
+_credit_cache: dict[str, Any] = {"at": 0.0, "data": None}
+
+
+async def deepseek_credit(settings: Any) -> dict[str, Any] | None:
+    """How much pay-per-token credit the DeepSeek (openuncensored) key has left.
+
+    DeepSeek is the only model billed per token, so this is the one real balance to
+    watch. None when no key is configured, so the dashboard just hides it.
+    """
+    key = getattr(settings, "deepseek_api_key", "") or ""
+    base = (getattr(settings, "deepseek_base_url", "") or "").rstrip("/")
+    if not key or not base:
+        return None
+    now = time.monotonic()
+    if now - _credit_cache["at"] < 60 and _credit_cache["data"] is not None:
+        return _credit_cache["data"]
+    try:
+        async with httpx.AsyncClient(timeout=12) as client:
+            r = await client.get(f"{base}/credits", headers={"Authorization": f"Bearer {key}"})
+        d = (r.json() or {}).get("data", {}) if r.status_code == 200 else {}
+    except Exception as e:
+        logger.warning("DeepSeek credit check failed: %s", e)
+        d = {}
+    if not d:
+        return _credit_cache["data"]  # keep the last good value on a blip
+    out = {
+        "remaining_usd": float(d.get("remaining_usd") or d.get("balance_usd") or 0),
+        "balance_usd": float(d.get("balance_usd") or 0),
+        "pending_usd": float(d.get("pending_usage_usd") or 0),
+        "top_up_url": str(d.get("top_up_url") or ""),
+    }
+    _credit_cache.update(at=now, data=out)
+    return out
 CODEX_EVERY_S = 5 * 60
 CLAUDE_NAMES = {"five_hour": ("5h", "5 hours"), "seven_day": ("week", "Week")}
 
