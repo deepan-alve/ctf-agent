@@ -3,7 +3,7 @@
 services:
   hub:
     image: ctf-hub:local
-    command: ["--port", "9000", "--host", "0.0.0.0", "--board", "/data/board.json"]
+    command: ["--port", "9000", "--host", "0.0.0.0", "--work", "/data"]
     environment:
       CTF_TEAM_TOKEN: ${CTF_TEAM_TOKEN}
     volumes:

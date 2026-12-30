@@ -45,7 +45,8 @@ function Tile({ a, events, now }) {
   const steps = readSteps(events || []), on = a.status === "working", lastStep = steps.findLastIndex((x) => x.kind === "step");
   return el.article({ class: "card tile", "data-on": ACTIVE.has(a.status) ? "" : undefined },
     el.header(null, el.h2(null, el.a({ class: "rowlink", href: url("agents", a.id) }, h(Who, { a, size: 18 }))), h(Status, { a, timed: true }),
-      el.p({ class: "where" }, h(Kind, { category: a.category, size: 14 }), el.span({ class: "clip" }, a.challenge))),
+      el.p({ class: "where" }, h(Kind, { category: a.category, size: 14 }), el.span({ class: "clip" }, a.challenge),
+        a.machine && el.span({ class: "machine", title: `Running on ${a.machine}` }, h(Icon, { name: "docker", size: 12 }), a.machine))),
     el.div({ class: "screen" }, steps.length ? el.div(null, steps.map((x, i) => h(Line, { key: `${x.kind}${x.ts}${i}`, x, last: i === lastStep, on })))
       : el.p({ class: "quiet" }, a.status === "starting" ? "Waiting for a container." : ACTIVE.has(a.status) ? "Reading the challenge." : "It ended before its first command.")),
     el.footer(null, el.span(null, plural(a.steps, "step")), a.has_tokens && el.span(null, `${short(a.tokens_in + a.tokens_out)} tokens`), el.span(null, money(a.cost)),

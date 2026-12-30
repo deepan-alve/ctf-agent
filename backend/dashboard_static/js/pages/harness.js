@@ -13,7 +13,7 @@ function Sessions({ s, a, onNew }) {
     ["Done", mates.filter((x) => !ACTIVE.has(x.status))],
   ];
   return el.nav({ class: "card sessions", "aria-label": "Agents on this challenge" },
-    el.button({ class: "btn wide", type: "button", onClick: onNew }, h(Icon, { name: "plus", size: 15 }), "New agent"),
+    !s.team && el.button({ class: "btn wide", type: "button", onClick: onNew }, h(Icon, { name: "plus", size: 15 }), "New agent"),
     groups.filter(([, list]) => list.length).map(([title, list]) => el.div({ class: "group", key: title },
       el.h2(null, title, el.span({ class: "n" }, list.length)),
       list.map((x) => el.a({ key: x.id, class: "row", href: url("agents", x.id), "aria-current": x.id === a.id ? "page" : undefined },
@@ -85,6 +85,7 @@ function Details({ s, a }) {
   return el.div({ class: "stack details" },
     el.section({ class: "card" }, el.div({ class: "title" }, el.h2(null, "This agent")), h(Facts, { rows: [
       ["Status", h(Status, { a, timed: true })],
+      a.machine && ["Machine", a.machine],
       ["Started", when(a.started, s.now)], a.ended && ["Ran for", span(a.elapsed)],
       ["Steps", count(a.steps)], ["Tries", count(a.tries)],
       ["Tokens", a.has_tokens ? `${short(a.tokens_in)} in, ${short(a.tokens_out)} out` : "not recorded"],
@@ -150,7 +151,8 @@ export function Harness({ s, id }) {
         !atEnd && el.button({ class: "btn to-latest", type: "button", onClick: () => { follow.current = true; box.current.scrollTop = box.current.scrollHeight; setAtEnd(true); } }, "Jump to latest"),
         error && el.p({ class: "warn composer-warn" }, error),
         canControl ? h(Composer, { a, models, act, busy })
-          : el.p({ class: "composer off" }, a.can_control === false && ACTIVE.has(a.status) ? "This agent was started outside the dashboard, so it cannot be controlled here."
+          : el.p({ class: "composer off" }, s.team ? `This agent runs on ${a.machine || "a teammate's machine"}; steer it from there.`
+            : a.can_control === false && ACTIVE.has(a.status) ? "This agent was started outside the dashboard, so it cannot be controlled here."
             : ACTIVE.has(a.status) ? "Controls are off in the demo." : "This agent has finished.")),
       h(Details, { s, a })),
     newOpen && h(NewAgent, { a, models, onClose: () => setNewOpen(false) }));

@@ -303,6 +303,7 @@ def read_agent(agent_id: str, events: list[dict[str, Any]], now: float) -> dict[
         "brand": brand_of(spec),
         "takes_over": str(swarm.get("takes_over") or ""),
         "continues": str(swarm.get("continues") or "") or None,
+        "machine": str(head.get("machine", "")),  # set when streamed to the team hub
         "proc": str(head.get("proc", "")),
         "can_control": status in ACTIVE and bool(head.get("proc")) and process_alive(str(head.get("proc", ""))),
         "status": status,

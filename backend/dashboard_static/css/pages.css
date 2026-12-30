@@ -319,3 +319,7 @@
 }
 
 .folder > summary .export { margin-inline-start: 6px; flex: none; }
+
+/* Which teammate's machine an agent runs on (team dashboard). */
+.tile header .where .machine { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-size: var(--t-xs); white-space: nowrap; }
+.tile header .where .machine svg { opacity: 0.7; }

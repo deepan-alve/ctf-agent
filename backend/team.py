@@ -69,6 +69,45 @@ async def _challenge_dir(settings: Settings, claim: dict[str, Any]) -> str | Non
         await platform.close()
 
 
+async def _stream_traces(client, hub, token, machine, stop: asyncio.Event, logs: Path = Path("logs")) -> None:
+    """Push this machine's new agent traces to the hub, so the team dashboard shows them."""
+    baseline = {p.name for p in logs.glob("trace-*.jsonl")} if logs.exists() else set()
+    sizes: dict[str, int] = {}
+
+    async def flush() -> None:
+        if not logs.exists():
+            return
+        for p in sorted(logs.glob("trace-*.jsonl")):
+            if p.name in baseline:
+                continue  # a trace from before this runner started
+            try:
+                sz = p.stat().st_size
+            except OSError:
+                continue
+            if sizes.get(p.name) == sz:
+                continue
+            sizes[p.name] = sz
+            try:
+                content = p.read_text(errors="replace")
+            except OSError:
+                continue
+            await _post(client, hub, "/team/trace", token, machine=machine, name=p.stem, content=content)
+
+    while not stop.is_set():
+        try:
+            await flush()
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=3)
+        except TimeoutError:
+            pass
+    try:
+        await flush()  # one last push so the final state reaches the hub
+    except Exception:
+        pass
+
+
 async def _solve(settings: Settings, client, hub, token, machine, claim, models, timeout_s) -> None:
     from backend.agents.swarm import ChallengeSwarm
     from backend.cost_tracker import CostTracker
@@ -116,28 +155,38 @@ async def _run(settings, hub, token, machine, models, timeout_s, once) -> None:
     console.print(f"[bold]Team runner[/bold] '{machine}' on the hub {hub}  (up to {budget.max_concurrent} containers)")
 
     async with httpx.AsyncClient() as client:
-        tried: set[str] = set()  # this runner won't re-take a challenge it already failed
+        stream_stop = asyncio.Event()
+        streamer = asyncio.create_task(_stream_traces(client, hub, token, machine, stream_stop))
+        try:
+            await _claim_loop(settings, client, hub, token, machine, models, timeout_s, once)
+        finally:
+            stream_stop.set()
+            await streamer
+
+
+async def _claim_loop(settings, client, hub, token, machine, models, timeout_s, once) -> None:
+    tried: set[str] = set()  # this runner won't re-take a challenge it already failed
+    idle = 0
+    while True:
+        got = await _post(client, hub, "/team/claim", token, machine=machine)
+        claim = got.get("challenge")
+        name = claim and claim["name"]
+        if claim and name in tried:
+            # the hub handed back one this machine already tried; let another machine have it.
+            await _post(client, hub, "/team/release", token, machine=machine, challenge=name)
+            claim = None
+        if not claim:
+            if once:
+                console.print("Nothing left for this machine. Done.")
+                return
+            idle += 1
+            if idle == 1:
+                console.print("Nothing to claim right now; waiting for the board to open up.")
+            await asyncio.sleep(POLL_S)
+            continue
         idle = 0
-        while True:
-            got = await _post(client, hub, "/team/claim", token, machine=machine)
-            claim = got.get("challenge")
-            name = claim and claim["name"]
-            if claim and name in tried:
-                # the hub handed back one this machine already tried; let another machine have it.
-                await _post(client, hub, "/team/release", token, machine=machine, challenge=name)
-                claim = None
-            if not claim:
-                if once:
-                    console.print("Nothing left for this machine. Done.")
-                    return
-                idle += 1
-                if idle == 1:
-                    console.print("Nothing to claim right now; waiting for the board to open up.")
-                await asyncio.sleep(POLL_S)
-                continue
-            idle = 0
-            tried.add(name)
-            await _solve(settings, client, hub, token, machine, claim, models, timeout_s)
+        tried.add(name)
+        await _solve(settings, client, hub, token, machine, claim, models, timeout_s)
 
 
 @click.command()
