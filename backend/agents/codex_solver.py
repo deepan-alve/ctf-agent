@@ -36,6 +36,7 @@ from backend.solver_base import (
     GAVE_UP,
     PAUSED,
     QUOTA_ERROR,
+    REFUSAL,
     SWITCH,
     SolverResult,
 )
@@ -557,7 +558,14 @@ class CodexSolver:
 
             if self._turn_error:
                 err = self._turn_error.lower()
-                # Context overflow is terminal — don't fallback, just error
+                # The provider's safety layer blocked the turn (e.g. OpenAI's cyber-risk
+                # flag / Daybreak gate). On an authorized CTF this is a refusal, so hand
+                # the step to the uncensored specialist instead of just erroring out.
+                if any(k in err for k in ("cybersecurity risk", "daybreak", "cyber permissive",
+                                          "flagged for possible", "usage policy", "safety")):
+                    self.tracer.event("refusal_detected", step=self._step_count, reason=self._turn_error[:200])
+                    return self._result(REFUSAL)
+                # Context overflow is terminal; don't fall back, just error.
                 if "context_length" in err or "context window" in err:
                     return self._result(ERROR)
                 if any(k in err for k in ("quota", "rate", "capacity", "usage")):
