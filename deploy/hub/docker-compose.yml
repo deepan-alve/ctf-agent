@@ -1,0 +1,27 @@
+# Dokploy app for the CTF team hub, behind Traefik with HTTPS.
+# The image ctf-hub:local is built on the host (see deploy/hub/README).
+services:
+  hub:
+    image: ctf-hub:local
+    command: ["--port", "9000", "--host", "0.0.0.0", "--board", "/data/board.json"]
+    environment:
+      CTF_TEAM_TOKEN: ${CTF_TEAM_TOKEN}
+    volumes:
+      - board:/data
+    networks:
+      - dokploy-network
+    restart: unless-stopped
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.ctfhub.rule=Host(`ctf-hub.deepanalve.dev`)
+      - traefik.http.routers.ctfhub.entrypoints=websecure
+      - traefik.http.routers.ctfhub.tls.certResolver=letsencrypt
+      - traefik.http.services.ctfhub.loadbalancer.server.port=9000
+      - traefik.docker.network=dokploy-network
+
+networks:
+  dokploy-network:
+    external: true
+
+volumes:
+  board:
